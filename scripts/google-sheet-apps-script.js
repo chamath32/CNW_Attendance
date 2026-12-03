@@ -2,16 +2,20 @@
  * CNW WORKFORCE — MATRIX-STYLE MONTHLY GOOGLE APPS SCRIPT WEBHOOK
  * 
  * SPECIFICATIONS:
- * 1. Each tab represents one Month: "YYYY-MM" (e.g. "2026-11", "2026-12")
- * 2. Main Column: Employee Full Name (e.g. "Kamal Perera")
- * 3. Sub-columns:
+ * 1. Automatic "Employees" Master Directory Tab:
+ *    - Automatically updated whenever HR Manager adds, edits, or removes an employee.
+ * 2. Monthly Attendance Tabs: "YYYY-MM" (e.g. "2026-12", "2027-01")
+ *    - When HR Manager adds a new employee, their 4-column block is immediately added
+ *      to the current month's attendance sheet automatically!
+ * 3. Main Column: Employee Full Name (e.g. "Kamal Perera")
+ * 4. Sub-columns:
  *    - Start at: Green (#2EAF7D)
  *    - OFF at: Light Red (#F87171)
  *    - Site: Light Blue (#60A5FA)
  *    - Total Hours: Light Orange (#FB923C)
- * 4. Data Alignment: All attendance data right-aligned.
- * 5. Total Hours Format: "Total(OT)" e.g. 10(2) means 10 total paid hours with 2 OT hours.
- * 6. Rows after Row 33 (Monthly Summary):
+ * 5. Data Alignment: All attendance data right-aligned.
+ * 6. Total Hours Format: "Total(OT)" e.g. 10(2) means 10 total paid hours with 2 OT hours.
+ * 7. Rows after Row 33 (Monthly Summary):
  *    - Row 35: Total Working Hours
  *    - Row 36: Total OT Hours
  *    - Row 37: Total Salary (LKR)
@@ -27,18 +31,28 @@ function doPost(e) {
     var contents = e.postData ? e.postData.contents : "{}";
     var data = JSON.parse(contents);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var action = (data.action || "ATTENDANCE").toUpperCase();
 
-    // Determine Event Date in Sri Lanka timezone (Asia/Colombo)
+    // =========================================================================
+    // 1. HR EMPLOYEE SYNC ACTIONS (ADD_EMPLOYEE / UPDATE_EMPLOYEE / DELETE_EMPLOYEE)
+    // =========================================================================
+    if (action === "ADD_EMPLOYEE" || action === "UPDATE_EMPLOYEE" || action === "DELETE_EMPLOYEE") {
+      var empResult = handleEmployeeSync(ss, action, data);
+      return ContentService.createTextOutput(JSON.stringify(empResult))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // =========================================================================
+    // 2. ATTENDANCE EVENT RECORDING (START / MOVE / OFF)
+    // =========================================================================
     var eventDateStr = data.effectiveEventTime || new Date().toISOString();
     var eventDate = new Date(eventDateStr);
-    
-    // Tab name formatted as YYYY-MM
+
     var yearMonth = Utilities.formatDate(eventDate, "Asia/Colombo", "yyyy-MM");
     var dayOfMonth = parseInt(Utilities.formatDate(eventDate, "Asia/Colombo", "d"), 10);
     var formattedTime = Utilities.formatDate(eventDate, "Asia/Colombo", "hh:mm a");
 
-    // Display employee full name as Main Header (e.g. "Kamal Perera")
-    var empName = data.employeeName || data.fullName || "Kamal Perera";
+    var empName = data.employeeName || data.fullName || "Employee";
     var siteName = data.siteName || "CNW Site";
     var eventType = (data.eventType || "").toUpperCase();
 
@@ -54,11 +68,6 @@ function doPost(e) {
     // Target row for this day of the month (Days 1 to 31 are Rows 3 to 33)
     var targetRow = 2 + dayOfMonth;
 
-    // Sub-columns:
-    // colStart: START at
-    // colStart + 1: OFF at
-    // colStart + 2: Site
-    // colStart + 3: Total Hours
     var startCell = sheet.getRange(targetRow, colStart);
     var offCell = sheet.getRange(targetRow, colStart + 1);
     var siteCell = sheet.getRange(targetRow, colStart + 2);
@@ -75,23 +84,21 @@ function doPost(e) {
       if (!siteCell.getValue()) {
         siteCell.setValue(siteName).setHorizontalAlignment("right");
       }
-      
-      // Calculate formatted hours string: Total(OT) e.g. 10(2)
+
       var startVal = startCell.getValue();
       if (startVal) {
         var hourStats = calculateWorkedHoursStats(startVal.toString(), formattedTime);
         hoursCell.setValue(hourStats.displayStr).setHorizontalAlignment("right");
       }
 
-      // Recompute Monthly Summary Totals for this employee (Rows 35, 36, 37)
-      recalculateEmployeeMonthlySummary(sheet, colStart, data.dailyRate || 2000, data.otRate || 300);
+      recalculateEmployeeMonthlySummary(sheet, colStart, Number(data.dailyRate) || 2000, Number(data.otRate) || 300);
     }
 
-    return ContentService.createTextOutput(JSON.stringify({ 
-      status: "success", 
-      sheet: yearMonth, 
-      day: dayOfMonth, 
-      employee: empName 
+    return ContentService.createTextOutput(JSON.stringify({
+      status: "success",
+      sheet: yearMonth,
+      day: dayOfMonth,
+      employee: empName
     })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() }))
@@ -100,21 +107,127 @@ function doPost(e) {
 }
 
 /**
+ * Sync HR Employee Add / Update / Delete across BOTH:
+ * 1. "Employees" master directory tab
+ * 2. Current month's "YYYY-MM" attendance sheet tab
+ */
+function handleEmployeeSync(ss, action, data) {
+  var empSheet = getOrCreateEmployeesSheet(ss);
+  var empCode = data.employeeCode || "";
+  var empName = data.employeeName || "Employee";
+  var prevName = data.previousFullName || empName;
+  var callingName = data.callingName || "";
+  var username = data.username || "";
+  var designation = data.designation || "Site Worker";
+  var phone = data.phone || "";
+  var dailyRate = Number(data.dailyRate) || 2000;
+  var otRate = Number(data.otRate) || 300;
+  var status = action === "DELETE_EMPLOYEE" ? "Inactive" : "Active";
+  var updatedAt = Utilities.formatDate(new Date(), "Asia/Colombo", "yyyy-MM-dd hh:mm a");
+
+  // 1. Update or append in "Employees" tab
+  var lastRow = empSheet.getLastRow();
+  var foundRow = -1;
+  if (lastRow >= 2) {
+    var rows = empSheet.getRange(2, 1, lastRow - 1, 9).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      var rowCode = rows[i][0] ? rows[i][0].toString().trim().toLowerCase() : "";
+      var rowName = rows[i][1] ? rows[i][1].toString().trim().toLowerCase() : "";
+      if ((empCode && rowCode === empCode.toLowerCase()) ||
+          (prevName && rowName === prevName.toLowerCase()) ||
+          (empName && rowName === empName.toLowerCase())) {
+        foundRow = i + 2;
+        break;
+      }
+    }
+  }
+
+  var rowValues = [[empCode, empName, callingName, username, designation, phone, dailyRate, otRate, status, updatedAt]];
+  if (foundRow > 0) {
+    empSheet.getRange(foundRow, 1, 1, 10).setValues(rowValues);
+  } else {
+    empSheet.getRange(lastRow + 1, 1, 1, 10).setValues(rowValues);
+  }
+
+  // 2. Also automatically update the current month's "YYYY-MM" attendance sheet
+  var currentYearMonth = Utilities.formatDate(new Date(), "Asia/Colombo", "yyyy-MM");
+  var monthSheet = ss.getSheetByName(currentYearMonth);
+  if (!monthSheet) {
+    monthSheet = initializeMonthlySheet(ss, currentYearMonth);
+  }
+
+  if (action === "ADD_EMPLOYEE") {
+    getOrCreateEmployeeColumns(monthSheet, empName);
+  } else if (action === "UPDATE_EMPLOYEE" && prevName !== empName) {
+    renameEmployeeColumnHeader(monthSheet, prevName, empName);
+  }
+
+  return {
+    status: "success",
+    action: action,
+    employee: empName,
+    monthSheet: currentYearMonth
+  };
+}
+
+/**
+ * Get or create the "Employees" master directory sheet
+ */
+function getOrCreateEmployeesSheet(ss) {
+  var sheet = ss.getSheetByName("Employees");
+  if (sheet) return sheet;
+
+  sheet = ss.insertSheet("Employees");
+  var headers = [[
+    "Employee Code", "Full Name", "Calling Name", "Username",
+    "Designation", "Phone", "Daily Rate (LKR)", "OT Rate (LKR/hr)",
+    "Status", "Last Updated"
+  ]];
+  var headerRange = sheet.getRange(1, 1, 1, 10);
+  headerRange.setValues(headers)
+    .setBackground("#02353C")
+    .setFontColor("#FFFFFF")
+    .setFontWeight("bold")
+    .setHorizontalAlignment("center");
+  sheet.setFrozenRows(1);
+
+  var widths = [115, 160, 110, 110, 130, 120, 120, 120, 90, 145];
+  for (var i = 0; i < widths.length; i++) {
+    sheet.setColumnWidth(i + 1, widths[i]);
+  }
+  return sheet;
+}
+
+/**
+ * Rename an employee's main header in the monthly matrix sheet if HR edited their name
+ */
+function renameEmployeeColumnHeader(sheet, oldName, newName) {
+  var lastCol = sheet.getLastColumn();
+  if (lastCol < 3) return;
+  var row1Values = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  for (var c = 2; c < lastCol; c += 4) {
+    if (row1Values[c] && row1Values[c].toString().trim().toLowerCase() === oldName.trim().toLowerCase()) {
+      sheet.getRange(1, c + 1).setValue(newName);
+      return;
+    }
+  }
+}
+
+/**
  * Initialize a new monthly sheet with Date rows (1 to 31) and Summary rows (35 to 37)
  */
 function initializeMonthlySheet(ss, yearMonth) {
   var sheet = ss.insertSheet(yearMonth);
-  
+
   // Date & Day Header (Row 1 & 2 merged)
   sheet.getRange(1, 1, 2, 1).merge().setValue("Date").setBackground("#02353C").setFontColor("#FFFFFF").setFontWeight("bold").setHorizontalAlignment("center").setVerticalAlignment("middle");
   sheet.getRange(1, 2, 2, 1).merge().setValue("Day").setBackground("#02353C").setFontColor("#FFFFFF").setFontWeight("bold").setHorizontalAlignment("center").setVerticalAlignment("middle");
-  
+
   sheet.setColumnWidth(1, 100);
   sheet.setColumnWidth(2, 90);
   sheet.setFrozenColumns(2);
   sheet.setFrozenRows(2);
 
-  // Determine days in this month (28 to 31)
   var parts = yearMonth.split("-");
   var year = parseInt(parts[0], 10);
   var month = parseInt(parts[1], 10);
@@ -122,7 +235,6 @@ function initializeMonthlySheet(ss, yearMonth) {
 
   var dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-  // Populate Days 1 to daysInMonth (Rows 3 to 2 + daysInMonth)
   var dateRows = [];
   for (var d = 1; d <= daysInMonth; d++) {
     var curDate = new Date(year, month - 1, d);
@@ -135,7 +247,6 @@ function initializeMonthlySheet(ss, yearMonth) {
   dateRange.setValues(dateRows);
   dateRange.setHorizontalAlignment("center");
 
-  // Alternate row shading for days 1 to 31
   for (var r = 3; r <= 2 + daysInMonth; r++) {
     if (r % 2 === 0) {
       sheet.getRange(r, 1, 1, 2).setBackground("#F8FAFC");
@@ -165,7 +276,7 @@ function initializeMonthlySheet(ss, yearMonth) {
  */
 function getOrCreateEmployeeColumns(sheet, empName) {
   var lastCol = sheet.getLastColumn();
-  
+
   // Search existing employees in Row 1 (starting from Column 3)
   if (lastCol >= 3) {
     var row1Values = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
@@ -188,10 +299,6 @@ function getOrCreateEmployeeColumns(sheet, empName) {
     .setHorizontalAlignment("center");
 
   // Sub-Headers (Row 2) with requested colors:
-  // 1. Start at: Green (#2EAF7D)
-  // 2. OFF at: Light Red (#F87171)
-  // 3. Site: Light Blue (#60A5FA)
-  // 4. Total Hours: Light Orange (#FB923C)
   var headers = [["Start at", "OFF at", "Site", "Total Hours"]];
   var subHeaderRange = sheet.getRange(2, newCol, 1, 4);
   subHeaderRange.setValues(headers);
@@ -243,17 +350,14 @@ function calculateWorkedHoursStats(startStr, offStr) {
     if (s === null || o === null) return { totalPaid: 0, otHours: 0, displayStr: "" };
 
     var elapsed = o - s;
-    if (elapsed < 0) elapsed += 24; // Handled midnight rollover
+    if (elapsed < 0) elapsed += 24;
 
-    // Deduct 1 hr lunch break if worked > 5 hours
     var paid = elapsed > 5.0 ? Math.max(0, elapsed - 1.0) : elapsed;
     paid = Math.round(paid * 10) / 10;
 
-    // Overtime is hours in excess of 8 standard hours
     var ot = Math.max(0, paid - 8.0);
     ot = Math.round(ot * 10) / 10;
 
-    // Format strictly as Total(OT) e.g. 10(2)
     var display = paid + "(" + ot + ")";
     return { totalPaid: paid, otHours: ot, displayStr: display };
   } catch (e) {
@@ -266,7 +370,7 @@ function calculateWorkedHoursStats(startStr, offStr) {
  */
 function recalculateEmployeeMonthlySummary(sheet, colStart, dailyRate, otRate) {
   try {
-    var hoursCol = colStart + 3; // 4th sub-column
+    var hoursCol = colStart + 3;
     var values = sheet.getRange(3, hoursCol, 31, 1).getValues();
 
     var sumTotalPaid = 0;
@@ -288,14 +392,50 @@ function recalculateEmployeeMonthlySummary(sheet, colStart, dailyRate, otRate) {
     sumTotalPaid = Math.round(sumTotalPaid * 10) / 10;
     sumOT = Math.round(sumOT * 10) / 10;
 
-    // Estimated Salary = (Days Worked * Daily Rate) + (Total OT * OT Rate)
     var totalSalary = (daysWorked * dailyRate) + (sumOT * otRate);
 
-    // Row 35: Total Working Hours
     sheet.getRange(35, hoursCol).setValue(sumTotalPaid + " hrs");
-    // Row 36: Total OT Hours
     sheet.getRange(36, hoursCol).setValue(sumOT + " hrs");
-    // Row 37: Total Salary
     sheet.getRange(37, hoursCol).setValue("Rs. " + totalSalary.toLocaleString());
   } catch (e) {}
+}
+
+/**
+ * ONE-CLICK UTILITY (Run manually from Apps Script Editor if you want to clean old test sheets)
+ * Creates fresh "Employees" tab and current month's "YYYY-MM" sheet with the 2 testing accounts.
+ */
+function resetSheetsForCleanTesting() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var currentYearMonth = Utilities.formatDate(new Date(), "Asia/Colombo", "yyyy-MM");
+
+  // Create fresh Employees tab
+  var oldEmp = ss.getSheetByName("Employees");
+  if (oldEmp) ss.deleteSheet(oldEmp);
+
+  // Create fresh current month tab
+  var oldMonth = ss.getSheetByName(currentYearMonth);
+  if (oldMonth) ss.deleteSheet(oldMonth);
+
+  // Seed the 2 testing accounts
+  handleEmployeeSync(ss, "ADD_EMPLOYEE", {
+    employeeCode: "CNW-E001",
+    employeeName: "Kamal Perera",
+    callingName: "Kamal",
+    username: "kamal",
+    designation: "Senior Mason",
+    phone: "+94771234567",
+    dailyRate: 2000,
+    otRate: 300
+  });
+
+  handleEmployeeSync(ss, "ADD_EMPLOYEE", {
+    employeeCode: "CNW-E002",
+    employeeName: "Nimal Silva",
+    callingName: "Nimal",
+    username: "nimal",
+    designation: "Electrician",
+    phone: "+94772345678",
+    dailyRate: 2500,
+    otRate: 350
+  });
 }

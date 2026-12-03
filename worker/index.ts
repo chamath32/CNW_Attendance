@@ -71,7 +71,7 @@ export default {
         );
       }
 
-      // 2. Sites API
+      // 2. Sites API (GET, POST, PUT, DELETE)
       if (path === '/api/sites' && request.method === 'GET') {
         const { results } = await env.DB.prepare(
           'SELECT id, site_code as siteCode, name, location, address, is_active as isActive FROM sites WHERE is_active = 1 ORDER BY name ASC'
@@ -79,24 +79,231 @@ export default {
         return new Response(JSON.stringify(results), { headers: corsHeaders });
       }
 
-      // 3. Employees API (Accessible by HR and CEO; Admin without salary)
+      if (path === '/api/sites' && request.method === 'POST') {
+        const body: any = await request.json();
+        const serverTime = new Date().toISOString();
+        const id = body.id || `site-${Date.now()}`;
+        await env.DB.prepare(
+          `INSERT INTO sites (id, site_code, name, location, address, is_active, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
+        ).bind(
+          id,
+          body.siteCode || `CNW-S${Date.now().toString().slice(-2)}`,
+          body.name,
+          body.location,
+          body.address || null,
+          serverTime,
+          serverTime
+        ).run();
+        return new Response(JSON.stringify({ success: true, id }), { status: 201, headers: corsHeaders });
+      }
+
+      if (path.startsWith('/api/sites/') && request.method === 'PUT') {
+        const siteId = path.replace('/api/sites/', '');
+        const body: any = await request.json();
+        const serverTime = new Date().toISOString();
+        await env.DB.prepare(
+          `UPDATE sites SET site_code = ?, name = ?, location = ?, address = ?, updated_at = ? WHERE id = ?`
+        ).bind(
+          body.siteCode,
+          body.name,
+          body.location,
+          body.address || null,
+          serverTime,
+          siteId
+        ).run();
+        return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
+      }
+
+      if (path.startsWith('/api/sites/') && request.method === 'DELETE') {
+        const siteId = path.replace('/api/sites/', '');
+        const serverTime = new Date().toISOString();
+        await env.DB.prepare(
+          'UPDATE sites SET is_active = 0, updated_at = ? WHERE id = ?'
+        ).bind(serverTime, siteId).run();
+        return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
+      }
+
+      // 3. Employees API (HR Manager CRUD + Read for CEO/Admin)
       if (path === '/api/employees' && request.method === 'GET') {
         const { results } = await env.DB.prepare(
-          `SELECT id, user_id as userId, employee_code as employeeCode, full_name as fullName,
-                  calling_name as callingName, nic_number as nicNumber, phone, designation,
-                  current_daily_rate as currentDailyRate, current_ot_rate as currentOtRate,
-                  is_active as isActive
-           FROM employees WHERE is_active = 1 ORDER BY employee_code ASC`
+          `SELECT e.id, e.user_id as userId, u.username, e.employee_code as employeeCode,
+                  e.full_name as fullName, e.calling_name as callingName, e.nic_number as nicNumber,
+                  e.phone, e.designation, e.current_daily_rate as currentDailyRate,
+                  e.current_ot_rate as currentOtRate, e.is_active as isActive
+           FROM employees e
+           LEFT JOIN users u ON u.id = e.user_id
+           WHERE e.is_active = 1
+           ORDER BY e.employee_code ASC`
         ).all();
         return new Response(JSON.stringify(results), { headers: corsHeaders });
       }
 
-      // 4. Attendance Events Stream API
+      if (path === '/api/employees' && request.method === 'POST') {
+        const body: any = await request.json();
+        const serverTime = new Date().toISOString();
+        const username = (body.username || '').trim().toLowerCase();
+        const password = (body.password || '').trim();
+
+        if (!body.fullName || !body.callingName || !username || !password) {
+          return new Response(
+            JSON.stringify({ error: 'Full Name, Calling Name, Username, and Password are required.' }),
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        // Check duplicate username
+        const existingUser = await env.DB.prepare(
+          'SELECT id FROM users WHERE LOWER(username) = LOWER(?)'
+        ).bind(username).first();
+
+        if (existingUser) {
+          return new Response(
+            JSON.stringify({ error: `Username "${username}" is already taken. Please choose another username.` }),
+            { status: 409, headers: corsHeaders }
+          );
+        }
+
+        const userId = body.userId || `usr-emp-${Date.now()}`;
+        const employeeId = body.id || body.employeeId || `emp-${Date.now()}`;
+        const employeeCode = body.employeeCode || `CNW-E${Date.now().toString().slice(-3)}`;
+        const dailyRate = Number(body.currentDailyRate ?? 2000);
+        const otRate = Number(body.currentOtRate ?? 300);
+
+        // 1. Insert into users table
+        await env.DB.prepare(
+          `INSERT INTO users (id, username, password_hash, role, full_name, phone, is_active, created_at, updated_at)
+           VALUES (?, ?, ?, 'EMPLOYEE', ?, ?, 1, ?, ?)`
+        ).bind(
+          userId,
+          username,
+          password,
+          body.fullName.trim(),
+          body.phone || null,
+          serverTime,
+          serverTime
+        ).run();
+
+        // 2. Insert into employees table
+        await env.DB.prepare(
+          `INSERT INTO employees (id, user_id, employee_code, full_name, calling_name, phone, designation, current_daily_rate, current_ot_rate, is_active, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        ).bind(
+          employeeId,
+          userId,
+          employeeCode,
+          body.fullName.trim(),
+          body.callingName.trim(),
+          body.phone || null,
+          body.designation || 'Site Worker',
+          dailyRate,
+          otRate,
+          serverTime,
+          serverTime
+        ).run();
+
+        // 3. Insert initial rate_history
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO rate_history (id, employee_id, daily_rate, ot_rate, effective_from, changed_by_user_id, reason, created_at)
+           VALUES (?, ?, ?, ?, ?, 'usr-hr-001', 'Initial HR registration', ?)`
+        ).bind(
+          `rate-${employeeId}-init`,
+          employeeId,
+          dailyRate,
+          otRate,
+          serverTime.split('T')[0],
+          serverTime
+        ).run();
+
+        return new Response(
+          JSON.stringify({
+            success: true,
+            employee: {
+              id: employeeId,
+              userId,
+              username,
+              employeeCode,
+              fullName: body.fullName.trim(),
+              callingName: body.callingName.trim(),
+              phone: body.phone || undefined,
+              designation: body.designation || 'Site Worker',
+              currentDailyRate: dailyRate,
+              currentOtRate: otRate,
+              isActive: true,
+            },
+          }),
+          { status: 201, headers: corsHeaders }
+        );
+      }
+
+      if (path.startsWith('/api/employees/') && request.method === 'PUT') {
+        const employeeId = path.replace('/api/employees/', '');
+        const body: any = await request.json();
+        const serverTime = new Date().toISOString();
+
+        const empRow: any = await env.DB.prepare(
+          'SELECT user_id FROM employees WHERE id = ?'
+        ).bind(employeeId).first();
+
+        await env.DB.prepare(
+          `UPDATE employees
+           SET employee_code = ?, full_name = ?, calling_name = ?, phone = ?, designation = ?,
+               current_daily_rate = ?, current_ot_rate = ?, updated_at = ?
+           WHERE id = ?`
+        ).bind(
+          body.employeeCode,
+          body.fullName,
+          body.callingName,
+          body.phone || null,
+          body.designation || 'Site Worker',
+          Number(body.currentDailyRate ?? 2000),
+          Number(body.currentOtRate ?? 300),
+          serverTime,
+          employeeId
+        ).run();
+
+        if (empRow && empRow.user_id) {
+          if (body.newPassword && body.newPassword.trim().length >= 3) {
+            await env.DB.prepare(
+              'UPDATE users SET full_name = ?, phone = ?, password_hash = ?, updated_at = ? WHERE id = ?'
+            ).bind(body.fullName, body.phone || null, body.newPassword.trim(), serverTime, empRow.user_id).run();
+          } else {
+            await env.DB.prepare(
+              'UPDATE users SET full_name = ?, phone = ?, updated_at = ? WHERE id = ?'
+            ).bind(body.fullName, body.phone || null, serverTime, empRow.user_id).run();
+          }
+        }
+
+        return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
+      }
+
+      if (path.startsWith('/api/employees/') && request.method === 'DELETE') {
+        const employeeId = path.replace('/api/employees/', '');
+        const serverTime = new Date().toISOString();
+
+        const empRow: any = await env.DB.prepare(
+          'SELECT user_id FROM employees WHERE id = ?'
+        ).bind(employeeId).first();
+
+        await env.DB.prepare(
+          'UPDATE employees SET is_active = 0, updated_at = ? WHERE id = ?'
+        ).bind(serverTime, employeeId).run();
+
+        if (empRow && empRow.user_id) {
+          await env.DB.prepare(
+            'UPDATE users SET is_active = 0, updated_at = ? WHERE id = ?'
+          ).bind(serverTime, empRow.user_id).run();
+        }
+
+        return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
+      }
+
+      // 4. Attendance Events Stream API (Chronological ASC order)
       if (path === '/api/attendance' && request.method === 'GET') {
         const { results } = await env.DB.prepare(
           `SELECT id, session_group_id, employee_id, site_id, event_type, device_timestamp, server_timestamp,
                   raw_populated_time, effective_event_time, was_time_adjusted, adjustment_reason, is_offline_created
-           FROM attendance_events ORDER BY effective_event_time DESC LIMIT 100`
+           FROM attendance_events ORDER BY effective_event_time ASC LIMIT 500`
         ).all();
         return new Response(JSON.stringify(results), { headers: corsHeaders });
       }
@@ -200,44 +407,13 @@ export default {
         );
       }
 
-      // 7. Employee Self-Registration API
+      // 7. Public Employee Self-Registration Disabled (HR Manager Only)
       if (path === '/api/auth/register-employee' && request.method === 'POST') {
-        const body: any = await request.json();
-        const serverTime = new Date().toISOString();
-
-        // 1. Insert into users table
-        await env.DB.prepare(
-          `INSERT INTO users (id, username, password_hash, role, full_name, phone, is_active, created_at, updated_at)
-           VALUES (?, ?, ?, 'EMPLOYEE', ?, ?, 1, ?, ?)`
-        ).bind(
-          body.userId,
-          body.username.toLowerCase(),
-          body.password,
-          body.fullName,
-          body.phone || null,
-          serverTime,
-          serverTime
-        ).run();
-
-        // 2. Insert into employees table
-        await env.DB.prepare(
-          `INSERT INTO employees (id, user_id, employee_code, full_name, calling_name, phone, designation, current_daily_rate, current_ot_rate, is_active, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 2000.0, 300.0, 1, ?, ?)`
-        ).bind(
-          body.employeeId,
-          body.userId,
-          body.employeeCode,
-          body.fullName,
-          body.callingName,
-          body.phone || null,
-          body.designation || 'Site Worker',
-          serverTime,
-          serverTime
-        ).run();
-
         return new Response(
-          JSON.stringify({ success: true, message: 'Employee registered successfully' }),
-          { status: 201, headers: corsHeaders }
+          JSON.stringify({
+            error: 'Self-registration is disabled. Only the HR Manager can register new employees.',
+          }),
+          { status: 403, headers: corsHeaders }
         );
       }
 
@@ -294,11 +470,10 @@ export default {
           );
         }
 
-        // Match password (plaintext, simple or salt match)
+        // Match password (exact match or seeded pbkdf2:...:password format)
         const isMatch =
           userRow.passwordHash === password ||
-          (userRow.passwordHash && userRow.passwordHash.endsWith(password)) ||
-          (userRow.passwordHash && userRow.passwordHash.includes(`:${password}`));
+          (typeof userRow.passwordHash === 'string' && userRow.passwordHash.endsWith(`:${password}`));
 
         if (!isMatch) {
           return new Response(

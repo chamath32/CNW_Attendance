@@ -25,8 +25,8 @@ interface ManagementDashboardProps {
   employees: Employee[];
   sites: Site[];
   attendanceEvents: AttendanceEvent[];
-  onAddEmployee?: (emp: Employee) => void;
-  onUpdateEmployee?: (emp: Employee) => void;
+  onAddEmployee?: (emp: Employee, password: string) => Promise<{ success: boolean; error?: string }>;
+  onUpdateEmployee?: (emp: Employee, previousFullName?: string, newPassword?: string) => Promise<{ success: boolean; error?: string }>;
   onDeleteEmployee?: (empId: string) => void;
   onAddSite?: (site: Site) => void;
   onUpdateSite?: (site: Site) => void;
@@ -57,14 +57,18 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
   // Employee Modal
   const [empModalOpen, setEmpModalOpen] = useState<boolean>(false);
   const [editingEmp, setEditingEmp] = useState<Employee | null>(null);
+  const [empFormError, setEmpFormError] = useState<string | null>(null);
+  const [empSaving, setEmpSaving] = useState<boolean>(false);
   const [empForm, setEmpForm] = useState({
     code: '',
     fullName: '',
     callingName: '',
     phone: '',
-    designation: '',
+    designation: 'Site Worker',
     dailyRate: 2000,
     otRate: 300,
+    username: '',
+    password: '',
   });
 
   // Site Modal
@@ -140,36 +144,73 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
   const totalOTHours = dailyPayrolls.reduce((sum, item) => sum + (item.calc?.overtimeHours || 0), 0);
   const totalDeductions = dailyPayrolls.reduce((sum, item) => sum + (item.calc?.shortageDeduction || 0), 0);
 
-  // Employee Form submit
-  const handleSaveEmployee = () => {
-    if (!empForm.fullName || !empForm.callingName) return;
-    if (editingEmp && onUpdateEmployee) {
-      onUpdateEmployee({
-        ...editingEmp,
-        fullName: empForm.fullName,
-        callingName: empForm.callingName,
-        phone: empForm.phone,
-        designation: empForm.designation,
-        currentDailyRate: Number(empForm.dailyRate),
-        currentOtRate: Number(empForm.otRate),
-      });
-    } else if (onAddEmployee) {
-      const newEmp: Employee = {
-        id: `emp-${Date.now()}`,
-        userId: `usr-${Date.now()}`,
-        employeeCode: empForm.code || `CNW-E0${employees.length + 1}`,
-        fullName: empForm.fullName,
-        callingName: empForm.callingName,
-        phone: empForm.phone,
-        designation: empForm.designation || 'Site Worker',
-        currentDailyRate: Number(empForm.dailyRate),
-        currentOtRate: Number(empForm.otRate),
-        isActive: true,
-      };
-      onAddEmployee(newEmp);
+  // Employee Form submit (HR Manager Only -> D1 + Google Sheets)
+  const handleSaveEmployee = async () => {
+    setEmpFormError(null);
+    if (!empForm.fullName.trim() || !empForm.callingName.trim()) {
+      setEmpFormError('Full Name and Calling Name are required.');
+      return;
     }
-    setEmpModalOpen(false);
-    setEditingEmp(null);
+
+    if (!editingEmp) {
+      if (!empForm.username.trim()) {
+        setEmpFormError('Please assign a login username for this employee.');
+        return;
+      }
+      if (!empForm.password.trim() || empForm.password.trim().length < 3) {
+        setEmpFormError('Please assign a password (at least 3 characters, e.g. 1234).');
+        return;
+      }
+    }
+
+    setEmpSaving(true);
+    try {
+      if (editingEmp && onUpdateEmployee) {
+        const res = await onUpdateEmployee(
+          {
+            ...editingEmp,
+            employeeCode: empForm.code.trim() || editingEmp.employeeCode,
+            fullName: empForm.fullName.trim(),
+            callingName: empForm.callingName.trim(),
+            phone: empForm.phone.trim() || undefined,
+            designation: empForm.designation.trim() || 'Site Worker',
+            currentDailyRate: Number(empForm.dailyRate),
+            currentOtRate: Number(empForm.otRate),
+          },
+          editingEmp.fullName,
+          empForm.password.trim() || undefined
+        );
+        if (!res.success) {
+          setEmpFormError(res.error || 'Failed to update employee.');
+          return;
+        }
+      } else if (onAddEmployee) {
+        const ts = Date.now();
+        const newEmp: Employee = {
+          id: `emp-${ts}`,
+          userId: `usr-emp-${ts}`,
+          username: empForm.username.trim().toLowerCase(),
+          employeeCode: empForm.code.trim() || `CNW-E0${employees.length + 1}`,
+          fullName: empForm.fullName.trim(),
+          callingName: empForm.callingName.trim(),
+          phone: empForm.phone.trim() || undefined,
+          designation: empForm.designation.trim() || 'Site Worker',
+          currentDailyRate: Number(empForm.dailyRate),
+          currentOtRate: Number(empForm.otRate),
+          isActive: true,
+        };
+        const res = await onAddEmployee(newEmp, empForm.password.trim());
+        if (!res.success) {
+          setEmpFormError(res.error || 'Failed to register employee.');
+          return;
+        }
+      }
+      setEmpModalOpen(false);
+      setEditingEmp(null);
+      setEmpFormError(null);
+    } finally {
+      setEmpSaving(false);
+    }
   };
 
   // Site Form submit
@@ -567,14 +608,17 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                   <button
                     onClick={() => {
                       setEditingEmp(null);
+                      setEmpFormError(null);
                       setEmpForm({
                         code: `CNW-E0${employees.length + 1}`,
                         fullName: '',
                         callingName: '',
                         phone: '',
-                        designation: 'Site Worker',
+                        designation: 'Mason',
                         dailyRate: 2000,
                         otRate: 300,
+                        username: '',
+                        password: '',
                       });
                       setEmpModalOpen(true);
                     }}
@@ -592,15 +636,24 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                     className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center"
                   >
                     <div>
-                      <p className="font-bold text-slate-800 text-sm">{emp.fullName} ({emp.callingName})</p>
-                      <p className="text-xs text-slate-500">{emp.employeeCode} &bull; {emp.designation}</p>
+                      <p className="font-bold text-slate-800 text-sm">
+                        {emp.fullName} ({emp.callingName})
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {emp.employeeCode} &bull; {emp.designation}
+                        {emp.username && (
+                          <span className="ml-2 px-1.5 py-0.5 bg-slate-200/80 text-slate-700 rounded text-[10px] font-bold">
+                            @{emp.username}
+                          </span>
+                        )}
+                      </p>
                     </div>
 
                     <div className="flex items-center gap-3">
                       {currentRole !== 'SYSTEM_ADMIN' && (
                         <div className="text-right">
-                          <p className="text-xs font-bold text-emerald-700">Rs. {emp.currentDailyRate.toLocaleString()} / day</p>
-                          <p className="text-[11px] text-slate-500">OT: Rs. {emp.currentOtRate}/hr</p>
+                          <p className="text-xs font-bold text-emerald-700">Rs. {(emp.currentDailyRate ?? 2000).toLocaleString()} / day</p>
+                          <p className="text-[11px] text-slate-500">OT: Rs. {emp.currentOtRate ?? 300}/hr</p>
                         </div>
                       )}
 
@@ -609,6 +662,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                           <button
                             onClick={() => {
                               setEditingEmp(emp);
+                              setEmpFormError(null);
                               setEmpForm({
                                 code: emp.employeeCode,
                                 fullName: emp.fullName,
@@ -617,6 +671,8 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                                 designation: emp.designation,
                                 dailyRate: emp.currentDailyRate,
                                 otRate: emp.currentOtRate,
+                                username: emp.username || '',
+                                password: '',
                               });
                               setEmpModalOpen(true);
                             }}
@@ -625,9 +681,13 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                           >
                             <Edit className="w-3.5 h-3.5" />
                           </button>
-                          {onDeleteEmployee && employees.length > 1 && (
+                          {onDeleteEmployee && (
                             <button
-                              onClick={() => onDeleteEmployee(emp.id)}
+                              onClick={() => {
+                                if (window.confirm(`Remove ${emp.fullName} from active employees?`)) {
+                                  onDeleteEmployee(emp.id);
+                                }
+                              }}
                               className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
                               title="Delete Employee"
                             >
@@ -947,13 +1007,27 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
         )}
       </div>
 
-      {/* Employee Modal (Add / Edit) */}
+      {/* Employee Modal (Add / Edit - HR Manager Only) */}
       {empModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 border border-slate-200 space-y-4">
-            <h3 className="text-lg font-bold text-[#02353C]">
-              {editingEmp ? 'Edit Employee Profile' : 'Add New Employee'}
-            </h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 border border-slate-200 space-y-4 my-auto">
+            <div>
+              <h3 className="text-lg font-bold text-[#02353C]">
+                {editingEmp ? 'Edit Employee Profile' : 'Register New Employee (HR Only)'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {editingEmp
+                  ? 'Changes sync automatically to Cloudflare D1 and Google Sheets.'
+                  : 'Assign login credentials manually. Database & Google Sheets update automatically.'}
+              </p>
+            </div>
+
+            {empFormError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700">
+                {empFormError}
+              </div>
+            )}
+
             <div className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Employee Code</label>
@@ -966,7 +1040,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Full Name</label>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Full Name *</label>
                   <input
                     type="text"
                     value={empForm.fullName}
@@ -976,7 +1050,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Calling Name</label>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Calling Name *</label>
                   <input
                     type="text"
                     value={empForm.callingName}
@@ -999,13 +1073,20 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Designation</label>
-                  <input
-                    type="text"
+                  <select
                     value={empForm.designation}
                     onChange={(e) => setEmpForm({ ...empForm, designation: e.target.value })}
-                    placeholder="Mason, Carpenter..."
-                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                  />
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800"
+                  >
+                    <option value="Mason">Mason</option>
+                    <option value="Senior Mason">Senior Mason</option>
+                    <option value="Carpenter">Carpenter</option>
+                    <option value="Electrician">Electrician</option>
+                    <option value="Technician">Technician</option>
+                    <option value="Painter">Painter</option>
+                    <option value="Labourer">Labourer</option>
+                    <option value="Site Worker">Site Worker</option>
+                  </select>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -1028,20 +1109,56 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                   />
                 </div>
               </div>
+
+              {/* Login Credentials Section */}
+              <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
+                <p className="text-[11px] font-bold text-[#02353C] uppercase tracking-wide">
+                  {editingEmp ? 'Reset Employee Password (Optional)' : 'Employee Login Credentials (Give to Worker)'}
+                </p>
+                <div className={editingEmp ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'}>
+                  {!editingEmp && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Username *</label>
+                      <input
+                        type="text"
+                        value={empForm.username}
+                        onChange={(e) => setEmpForm({ ...empForm, username: e.target.value })}
+                        placeholder="e.g. sunil"
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      {editingEmp ? 'New Password (leave blank to keep current)' : 'Password * (e.g. 1234)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={empForm.password}
+                      onChange={(e) => setEmpForm({ ...empForm, password: e.target.value })}
+                      placeholder={editingEmp ? 'Enter new password to reset' : 'e.g. 1234'}
+                      className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-2">
               <button
+                type="button"
                 onClick={() => setEmpModalOpen(false)}
-                className="py-2.5 rounded-xl border border-slate-300 font-semibold text-slate-700 bg-slate-100"
+                className="py-2.5 rounded-xl border border-slate-300 font-semibold text-slate-700 bg-slate-100 text-xs"
               >
                 Cancel
               </button>
               <button
+                type="button"
+                disabled={empSaving}
                 onClick={handleSaveEmployee}
-                className="py-2.5 rounded-xl font-bold text-white bg-[#02353C] hover:bg-[#03444d]"
+                className="py-2.5 rounded-xl font-bold text-white bg-[#02353C] hover:bg-[#03444d] text-xs disabled:opacity-60"
               >
-                Save Employee
+                {empSaving ? 'Saving & Syncing...' : editingEmp ? 'Update Employee' : 'Register Employee'}
               </button>
             </div>
           </div>

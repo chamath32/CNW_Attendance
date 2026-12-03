@@ -58,7 +58,9 @@ export function saveLocalAttendanceEvents(events: AttendanceEvent[]): void {
 export async function syncToGoogleSheet(
   event: AttendanceEvent,
   employeeName?: string,
-  siteName?: string
+  siteName?: string,
+  dailyRate?: number,
+  otRate?: number
 ): Promise<void> {
   const webhookUrl = localStorage.getItem(STORAGE_KEY_GSHEET_WEBHOOK) || DEFAULT_GSHEET_WEBHOOK;
   if (!webhookUrl) return;
@@ -69,19 +71,59 @@ export async function syncToGoogleSheet(
       mode: 'no-cors', // Standard for Google Apps Script Web Apps
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        action: 'ATTENDANCE',
         id: event.id,
-        employeeName: employeeName || event.employeeId,
+        employeeName: employeeName || event.employeeName || event.employeeId,
         employeeCode: event.employeeId,
-        siteName: siteName || event.siteId,
+        siteName: siteName || event.siteName || event.siteId,
         eventType: event.eventType,
         effectiveEventTime: event.effectiveEventTime,
         wasTimeAdjusted: event.wasTimeAdjusted,
         adjustmentReason: event.adjustmentReason || '',
         deviceTimestamp: event.deviceTimestamp,
+        dailyRate: dailyRate ?? 2000,
+        otRate: otRate ?? 300,
       }),
     });
   } catch (err) {
     console.warn('Google Sheet automatic sync error:', err);
+  }
+}
+
+/**
+ * Automatically sync HR Employee Add / Update / Delete to Google Sheet
+ * Updates both the "Employees" directory tab and the current month's "YYYY-MM" attendance matrix tab
+ */
+export async function syncEmployeeToGoogleSheet(
+  action: 'ADD_EMPLOYEE' | 'UPDATE_EMPLOYEE' | 'DELETE_EMPLOYEE',
+  emp: Employee,
+  previousFullName?: string
+): Promise<void> {
+  const webhookUrl = localStorage.getItem(STORAGE_KEY_GSHEET_WEBHOOK) || DEFAULT_GSHEET_WEBHOOK;
+  if (!webhookUrl) return;
+
+  try {
+    await fetch(webhookUrl, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action,
+        employeeId: emp.id,
+        employeeCode: emp.employeeCode,
+        employeeName: emp.fullName,
+        previousFullName: previousFullName || emp.fullName,
+        callingName: emp.callingName,
+        username: emp.username || '',
+        phone: emp.phone || '',
+        designation: emp.designation || 'Site Worker',
+        dailyRate: emp.currentDailyRate ?? 2000,
+        otRate: emp.currentOtRate ?? 300,
+        isActive: emp.isActive,
+      }),
+    });
+  } catch (err) {
+    console.warn('Google Sheet employee sync error:', err);
   }
 }
 
@@ -93,7 +135,7 @@ export async function apiFetchAttendance(): Promise<AttendanceEvent[]> {
     const res = await fetch('/api/attendance', { method: 'GET' });
     if (res.ok) {
       const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
+      if (Array.isArray(data)) {
         const events = data.map(mapToAttendanceEvent);
         saveLocalAttendanceEvents(events);
         return events;
@@ -111,7 +153,9 @@ export async function apiFetchAttendance(): Promise<AttendanceEvent[]> {
 export async function apiRecordAttendance(
   event: AttendanceEvent,
   employeeName?: string,
-  siteName?: string
+  siteName?: string,
+  dailyRate?: number,
+  otRate?: number
 ): Promise<boolean> {
   // 1. Immediately persist locally
   const current = getLocalAttendanceEvents();
@@ -127,7 +171,7 @@ export async function apiRecordAttendance(
 
   // 2. Transmit to Cloudflare Worker API (D1 Database)
   try {
-    fetch('/api/attendance', {
+    await fetch('/api/attendance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -144,13 +188,13 @@ export async function apiRecordAttendance(
         adjustmentReason: event.adjustmentReason,
         createdUserId: event.createdUserId,
       }),
-    }).catch(() => {});
+    });
   } catch {
     // Network failure
   }
 
   // 3. Automatically sync to Google Sheet webhook
-  syncToGoogleSheet(event, employeeName, siteName);
+  syncToGoogleSheet(event, employeeName, siteName, dailyRate, otRate);
 
   return true;
 }
@@ -162,6 +206,7 @@ export function mapToEmployee(row: any): Employee {
   return {
     id: row.id,
     userId: row.userId || row.user_id || '',
+    username: row.username || undefined,
     employeeCode: row.employeeCode || row.employee_code || 'CNW-EMP',
     fullName: row.fullName || row.full_name || 'Employee',
     callingName: row.callingName || row.calling_name || (row.fullName || row.full_name || '').split(' ')[0] || 'Employee',
@@ -224,6 +269,125 @@ export async function apiFetchEmployees(): Promise<Employee[] | null> {
     // fallback
   }
   return null;
+}
+
+/**
+ * HR Manager: Create Employee in Cloudflare D1 + Auto-sync to Google Sheets
+ */
+export async function apiCreateEmployee(
+  emp: Employee,
+  password: string
+): Promise<{ success: boolean; employee?: Employee; error?: string }> {
+  try {
+    const res = await fetch('/api/employees', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: emp.id,
+        userId: emp.userId,
+        employeeCode: emp.employeeCode,
+        fullName: emp.fullName,
+        callingName: emp.callingName,
+        phone: emp.phone,
+        designation: emp.designation,
+        currentDailyRate: emp.currentDailyRate,
+        currentOtRate: emp.currentOtRate,
+        username: emp.username,
+        password,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { success: false, error: data.error || 'Failed to register employee in database.' };
+    }
+    const createdEmp = data.employee ? mapToEmployee(data.employee) : emp;
+    // Automatically update Google Sheets (Employees tab + current YYYY-MM attendance sheet)
+    syncEmployeeToGoogleSheet('ADD_EMPLOYEE', createdEmp);
+    return { success: true, employee: createdEmp };
+  } catch {
+    // Offline fallback: still sync to Google Sheet if reachable
+    syncEmployeeToGoogleSheet('ADD_EMPLOYEE', emp);
+    return { success: true, employee: emp };
+  }
+}
+
+/**
+ * HR Manager: Update Employee in Cloudflare D1 + Auto-sync to Google Sheets
+ */
+export async function apiUpdateEmployee(
+  emp: Employee,
+  previousFullName?: string,
+  newPassword?: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    await fetch(`/api/employees/${encodeURIComponent(emp.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employeeCode: emp.employeeCode,
+        fullName: emp.fullName,
+        callingName: emp.callingName,
+        phone: emp.phone,
+        designation: emp.designation,
+        currentDailyRate: emp.currentDailyRate,
+        currentOtRate: emp.currentOtRate,
+        newPassword: newPassword || undefined,
+      }),
+    });
+  } catch {
+    // fallback
+  }
+  syncEmployeeToGoogleSheet('UPDATE_EMPLOYEE', emp, previousFullName);
+  return { success: true };
+}
+
+/**
+ * HR Manager: Deactivate / Delete Employee in Cloudflare D1 + Auto-sync to Google Sheets
+ */
+export async function apiDeleteEmployee(emp: Employee): Promise<boolean> {
+  try {
+    await fetch(`/api/employees/${encodeURIComponent(emp.id)}`, {
+      method: 'DELETE',
+    });
+  } catch {
+    // fallback
+  }
+  syncEmployeeToGoogleSheet('DELETE_EMPLOYEE', { ...emp, isActive: false });
+  return true;
+}
+
+/**
+ * HR Manager: Create / Update / Delete Sites in Cloudflare D1
+ */
+export async function apiCreateSite(site: Site): Promise<boolean> {
+  try {
+    await fetch('/api/sites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(site),
+    });
+  } catch {}
+  return true;
+}
+
+export async function apiUpdateSite(site: Site): Promise<boolean> {
+  try {
+    await fetch(`/api/sites/${encodeURIComponent(site.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(site),
+    });
+  } catch {}
+  return true;
+}
+
+export async function apiDeleteSite(siteId: string): Promise<boolean> {
+  try {
+    await fetch(`/api/sites/${encodeURIComponent(siteId)}`, {
+      method: 'DELETE',
+    });
+  } catch {}
+  return true;
 }
 
 /**

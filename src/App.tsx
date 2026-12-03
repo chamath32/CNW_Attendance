@@ -8,6 +8,12 @@ import {
   apiRecordAttendance,
   apiFetchEmployees,
   apiFetchSites,
+  apiCreateEmployee,
+  apiUpdateEmployee,
+  apiDeleteEmployee,
+  apiCreateSite,
+  apiUpdateSite,
+  apiDeleteSite,
   getLocalAttendanceEvents,
   saveLocalAttendanceEvents,
 } from './lib/api';
@@ -81,16 +87,14 @@ export function App() {
       }
     }
 
-    // Load attendance events from Cloudflare D1 / API
+    // Load attendance events from Cloudflare D1 / API (always sync even if empty)
     apiFetchAttendance().then((events) => {
-      if (events && events.length > 0) {
-        setAttendanceEvents(events);
-      }
+      setAttendanceEvents(events);
     });
 
-    // Load employees from Cloudflare D1 / API
+    // Load employees from Cloudflare D1 / API (always sync from DB source of truth)
     apiFetchEmployees().then((apiEmps) => {
-      if (apiEmps && apiEmps.length > 0) {
+      if (apiEmps !== null) {
         setEmployees(apiEmps);
         localStorage.setItem('cnw_employees_list', JSON.stringify(apiEmps));
       }
@@ -98,7 +102,7 @@ export function App() {
 
     // Load sites from Cloudflare D1 / API
     apiFetchSites().then((apiSites) => {
-      if (apiSites && apiSites.length > 0) {
+      if (apiSites !== null && apiSites.length > 0) {
         setSites(apiSites);
         localStorage.setItem('cnw_sites_list', JSON.stringify(apiSites));
       }
@@ -117,7 +121,13 @@ export function App() {
     // 2. Persist to Cloudflare Worker D1 and Google Sheet
     const emp = employees.find((e) => e.id === event.employeeId);
     const site = sites.find((s) => s.id === event.siteId);
-    await apiRecordAttendance(event, emp?.fullName || event.employeeName, site?.name || event.siteName);
+    await apiRecordAttendance(
+      event,
+      emp?.fullName || event.employeeName,
+      site?.name || event.siteName,
+      emp?.currentDailyRate,
+      emp?.currentOtRate
+    );
   };
 
   const handleCorrectOff = async (sessionGroupId: string, newOffDate: string, newOffTime: string, reason: string) => {
@@ -143,26 +153,54 @@ export function App() {
       const finalTarget: AttendanceEvent = targetEvent;
       const emp = employees.find((e) => e.id === finalTarget.employeeId);
       const site = sites.find((s) => s.id === finalTarget.siteId);
-      await apiRecordAttendance(finalTarget, emp?.fullName || finalTarget.employeeName, site?.name || finalTarget.siteName);
+      await apiRecordAttendance(
+        finalTarget,
+        emp?.fullName || finalTarget.employeeName,
+        site?.name || finalTarget.siteName,
+        emp?.currentDailyRate,
+        emp?.currentOtRate
+      );
     }
   };
 
-  // CRUD for Employees
-  const handleAddEmployee = (emp: Employee) => {
+  // Upsert employee in local state (used when syncing from login)
+  const handleUpsertLocalEmployee = (emp: Employee) => {
     setEmployees((prev) => {
-      const updated = [...prev, emp];
+      const idx = prev.findIndex((e) => e.id === emp.id);
+      const updated = idx >= 0 ? prev.map((e, i) => (i === idx ? emp : e)) : [...prev, emp];
       localStorage.setItem('cnw_employees_list', JSON.stringify(updated));
       return updated;
     });
   };
-  const handleUpdateEmployee = (emp: Employee) => {
-    setEmployees((prev) => {
-      const updated = prev.map((e) => (e.id === emp.id ? emp : e));
-      localStorage.setItem('cnw_employees_list', JSON.stringify(updated));
-      return updated;
-    });
+
+  // CRUD for Employees (HR Manager Only -> D1 + Google Sheets)
+  const handleAddEmployee = async (emp: Employee, password: string): Promise<{ success: boolean; error?: string }> => {
+    const res = await apiCreateEmployee(emp, password);
+    if (!res.success) {
+      return res;
+    }
+    const savedEmp = res.employee || emp;
+    handleUpsertLocalEmployee(savedEmp);
+    return { success: true };
   };
-  const handleDeleteEmployee = (empId: string) => {
+
+  const handleUpdateEmployee = async (
+    emp: Employee,
+    previousFullName?: string,
+    newPassword?: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const res = await apiUpdateEmployee(emp, previousFullName, newPassword);
+    if (res.success) {
+      handleUpsertLocalEmployee(emp);
+    }
+    return res;
+  };
+
+  const handleDeleteEmployee = async (empId: string) => {
+    const target = employees.find((e) => e.id === empId);
+    if (target) {
+      await apiDeleteEmployee(target);
+    }
     setEmployees((prev) => {
       const updated = prev.filter((e) => e.id !== empId);
       localStorage.setItem('cnw_employees_list', JSON.stringify(updated));
@@ -170,22 +208,25 @@ export function App() {
     });
   };
 
-  // CRUD for Sites
-  const handleAddSite = (site: Site) => {
+  // CRUD for Sites (HR Manager Only -> D1)
+  const handleAddSite = async (site: Site) => {
+    await apiCreateSite(site);
     setSites((prev) => {
       const updated = [...prev, site];
       localStorage.setItem('cnw_sites_list', JSON.stringify(updated));
       return updated;
     });
   };
-  const handleUpdateSite = (site: Site) => {
+  const handleUpdateSite = async (site: Site) => {
+    await apiUpdateSite(site);
     setSites((prev) => {
       const updated = prev.map((s) => (s.id === site.id ? site : s));
       localStorage.setItem('cnw_sites_list', JSON.stringify(updated));
       return updated;
     });
   };
-  const handleDeleteSite = (siteId: string) => {
+  const handleDeleteSite = async (siteId: string) => {
+    await apiDeleteSite(siteId);
     setSites((prev) => {
       const updated = prev.filter((s) => s.id !== siteId);
       localStorage.setItem('cnw_sites_list', JSON.stringify(updated));
@@ -197,8 +238,20 @@ export function App() {
   if (!currentUser) {
     return (
       <LoginPage
-        onLoginSuccess={(user) => setCurrentUser(user)}
-        onEmployeeCreated={(newEmp) => handleAddEmployee(newEmp)}
+        onLoginSuccess={(user) => {
+          setCurrentUser(user);
+          // Refresh latest data from D1 immediately after login
+          apiFetchEmployees().then((apiEmps) => {
+            if (apiEmps !== null) {
+              setEmployees(apiEmps);
+              localStorage.setItem('cnw_employees_list', JSON.stringify(apiEmps));
+            }
+          });
+          apiFetchAttendance().then((events) => {
+            setAttendanceEvents(events);
+          });
+        }}
+        onEmployeeSynced={(emp) => handleUpsertLocalEmployee(emp)}
       />
     );
   }

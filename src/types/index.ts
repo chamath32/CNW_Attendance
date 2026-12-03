@@ -15,6 +15,7 @@ export interface User {
 export interface Employee {
   id: string;
   userId: string;
+  username?: string;
   employeeCode: string;
   fullName: string;
   callingName: string;
