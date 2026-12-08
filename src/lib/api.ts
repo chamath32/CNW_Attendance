@@ -1,6 +1,8 @@
-import { AttendanceEvent, Site, Employee, User } from '../types';
+import { AttendanceEvent, Site, Employee, User, SalaryAdvance, PettyCashRecord } from '../types';
 
 const STORAGE_KEY_EVENTS = 'cnw_attendance_events';
+const STORAGE_KEY_ADVANCES = 'cnw_salary_advances';
+const STORAGE_KEY_PETTY_CASH = 'cnw_petty_cash_records';
 const STORAGE_KEY_GSHEET_WEBHOOK = 'cnw_google_sheet_webhook';
 export const DEFAULT_GSHEET_WEBHOOK = 'https://script.google.com/macros/s/AKfycbwIRPDJSyqDH3vHOMgi-EvwxhG54bOuteKmPWFUvKuZ-vs0m_OPES-wT2xkaSVKlWLNhg/exec';
 
@@ -387,6 +389,194 @@ export async function apiDeleteSite(siteId: string): Promise<boolean> {
       method: 'DELETE',
     });
   } catch {}
+  return true;
+}
+
+// ============================================================================
+// SALARY ADVANCES (Deducted from Employee's Final Monthly Salary)
+// ============================================================================
+
+export function mapToSalaryAdvance(row: any): SalaryAdvance {
+  return {
+    id: row.id,
+    employeeId: row.employeeId || row.employee_id,
+    employeeName: row.employeeName || row.employee_name || undefined,
+    employeeCode: row.employeeCode || row.employee_code || undefined,
+    amount: Number(row.amount ?? 0),
+    description: row.description || undefined,
+    recordedAt: row.recordedAt || row.recorded_at || new Date().toISOString(),
+    workMonth: row.workMonth || row.work_month || new Date().toISOString().slice(0, 7),
+    createdUserId: row.createdUserId || row.created_by_user_id || '',
+    createdAt: row.createdAt || row.created_at || new Date().toISOString(),
+  };
+}
+
+export function getLocalAdvances(): SalaryAdvance[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_ADVANCES);
+    if (!raw) return [];
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list.map(mapToSalaryAdvance) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalAdvances(advances: SalaryAdvance[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_ADVANCES, JSON.stringify(advances));
+  } catch {}
+}
+
+export async function syncAdvanceToGoogleSheet(advance: SalaryAdvance): Promise<void> {
+  const webhookUrl = localStorage.getItem(STORAGE_KEY_GSHEET_WEBHOOK) || DEFAULT_GSHEET_WEBHOOK;
+  if (!webhookUrl) return;
+  try {
+    await fetch(webhookUrl, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'ADD_ADVANCE',
+        id: advance.id,
+        employeeId: advance.employeeId,
+        employeeName: advance.employeeName || advance.employeeId,
+        employeeCode: advance.employeeCode || '',
+        amount: advance.amount,
+        description: advance.description || '',
+        recordedAt: advance.recordedAt,
+        workMonth: advance.workMonth,
+      }),
+    });
+  } catch (err) {
+    console.warn('Google Sheet advance sync error:', err);
+  }
+}
+
+export async function apiFetchAdvances(): Promise<SalaryAdvance[]> {
+  try {
+    const res = await fetch('/api/advances', { method: 'GET' });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        const list = data.map(mapToSalaryAdvance);
+        saveLocalAdvances(list);
+        return list;
+      }
+    }
+  } catch {}
+  return getLocalAdvances();
+}
+
+export async function apiRecordAdvance(advance: SalaryAdvance): Promise<boolean> {
+  const current = getLocalAdvances();
+  const updated = [advance, ...current.filter((a) => a.id !== advance.id)];
+  saveLocalAdvances(updated);
+
+  try {
+    await fetch('/api/advances', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(advance),
+    });
+  } catch {}
+
+  syncAdvanceToGoogleSheet(advance);
+  return true;
+}
+
+// ============================================================================
+// PETTY CASH (Company Use — NOT Deducted from Employee Salary)
+// ============================================================================
+
+export function mapToPettyCashRecord(row: any): PettyCashRecord {
+  return {
+    id: row.id,
+    employeeId: row.employeeId || row.employee_id,
+    employeeName: row.employeeName || row.employee_name || undefined,
+    employeeCode: row.employeeCode || row.employee_code || undefined,
+    recordType: (row.recordType || row.record_type || 'SPENT').toUpperCase() === 'RECEIVED' ? 'RECEIVED' : 'SPENT',
+    amount: Number(row.amount ?? 0),
+    description: row.description || '',
+    recordedAt: row.recordedAt || row.recorded_at || new Date().toISOString(),
+    workMonth: row.workMonth || row.work_month || new Date().toISOString().slice(0, 7),
+    createdUserId: row.createdUserId || row.created_by_user_id || '',
+    createdAt: row.createdAt || row.created_at || new Date().toISOString(),
+  };
+}
+
+export function getLocalPettyCash(): PettyCashRecord[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PETTY_CASH);
+    if (!raw) return [];
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list.map(mapToPettyCashRecord) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalPettyCash(records: PettyCashRecord[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_PETTY_CASH, JSON.stringify(records));
+  } catch {}
+}
+
+export async function syncPettyCashToGoogleSheet(record: PettyCashRecord): Promise<void> {
+  const webhookUrl = localStorage.getItem(STORAGE_KEY_GSHEET_WEBHOOK) || DEFAULT_GSHEET_WEBHOOK;
+  if (!webhookUrl) return;
+  try {
+    await fetch(webhookUrl, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'ADD_PETTY_CASH',
+        id: record.id,
+        employeeId: record.employeeId,
+        employeeName: record.employeeName || record.employeeId,
+        employeeCode: record.employeeCode || '',
+        recordType: record.recordType,
+        amount: record.amount,
+        description: record.description,
+        recordedAt: record.recordedAt,
+        workMonth: record.workMonth,
+      }),
+    });
+  } catch (err) {
+    console.warn('Google Sheet petty cash sync error:', err);
+  }
+}
+
+export async function apiFetchPettyCash(): Promise<PettyCashRecord[]> {
+  try {
+    const res = await fetch('/api/petty-cash', { method: 'GET' });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        const list = data.map(mapToPettyCashRecord);
+        saveLocalPettyCash(list);
+        return list;
+      }
+    }
+  } catch {}
+  return getLocalPettyCash();
+}
+
+export async function apiRecordPettyCash(record: PettyCashRecord): Promise<boolean> {
+  const current = getLocalPettyCash();
+  const updated = [...current.filter((r) => r.id !== record.id), record];
+  saveLocalPettyCash(updated);
+
+  try {
+    await fetch('/api/petty-cash', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(record),
+    });
+  } catch {}
+
+  syncPettyCashToGoogleSheet(record);
   return true;
 }
 

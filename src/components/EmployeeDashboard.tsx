@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Employee, Site, AttendanceEvent, EventType } from '../types';
+import { Employee, Site, AttendanceEvent, EventType, SalaryAdvance, PettyCashRecord, PettyCashType } from '../types';
 import { TimeAdjustmentModal } from './TimeAdjustmentModal';
 import { validateAttendanceEvent } from '../lib/attendance-validator';
 import { queueOfflineEvent } from '../lib/offline-db';
@@ -18,14 +18,21 @@ import {
   Home as HomeIcon,
   CheckCircle2,
   LogOut,
+  Wallet,
+  ArrowDownCircle,
+  ArrowUpCircle,
 } from 'lucide-react';
 
 interface EmployeeDashboardProps {
   employee: Employee;
   sites: Site[];
   events: AttendanceEvent[];
+  advances: SalaryAdvance[];
+  pettyCashRecords: PettyCashRecord[];
   onAddEvent: (event: AttendanceEvent) => Promise<void>;
   onCorrectOff: (sessionGroupId: string, newOffDate: string, newOffTime: string, reason: string) => Promise<void>;
+  onAddAdvance: (advance: SalaryAdvance) => Promise<void>;
+  onAddPettyCash: (record: PettyCashRecord) => Promise<void>;
   onLogout?: () => void;
 }
 
@@ -46,11 +53,29 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   employee,
   sites,
   events,
+  advances,
+  pettyCashRecords,
   onAddEvent,
   onCorrectOff,
+  onAddAdvance,
+  onAddPettyCash,
   onLogout,
 }) => {
-  const [activeTab, setActiveTab] = useState<'home' | 'history' | 'profile'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'cash' | 'history' | 'profile'>('home');
+  const [cashSubTab, setCashSubTab] = useState<'advance' | 'petty_cash'>('advance');
+
+  // Salary Advance Form State
+  const [advAmount, setAdvAmount] = useState<string>('');
+  const [advDescription, setAdvDescription] = useState<string>('');
+  const [advFeedback, setAdvFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [advSubmitting, setAdvSubmitting] = useState<boolean>(false);
+
+  // Petty Cash Form State
+  const [pcType, setPcType] = useState<PettyCashType>('RECEIVED');
+  const [pcAmount, setPcAmount] = useState<string>('');
+  const [pcDescription, setPcDescription] = useState<string>('');
+  const [pcFeedback, setPcFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [pcSubmitting, setPcSubmitting] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
 
@@ -436,6 +461,431 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         )}
 
         {/* Tab: Profile */}
+        {activeTab === 'cash' && (() => {
+          const liveNow = getSriLankanLocalDateTime();
+          const currentMonth = liveNow.dateStr.slice(0, 7);
+          const myAdvances = advances.filter((a) => a.employeeId === employee.id);
+          const myMonthAdvances = myAdvances.filter((a) => (a.workMonth || a.recordedAt.slice(0, 7)) === currentMonth);
+          const totalMonthAdvance = myMonthAdvances.reduce((s, a) => s + a.amount, 0);
+
+          const myPettyCash = pettyCashRecords.filter((p) => p.employeeId === employee.id);
+          const myMonthPC = myPettyCash.filter((p) => (p.workMonth || p.recordedAt.slice(0, 7)) === currentMonth);
+          const totalPCReceived = myMonthPC.filter((p) => p.recordType === 'RECEIVED').reduce((s, p) => s + p.amount, 0);
+          const totalPCSpent = myMonthPC.filter((p) => p.recordType === 'SPENT').reduce((s, p) => s + p.amount, 0);
+          const pcBalance = totalPCReceived - totalPCSpent;
+
+          const handleAdvanceSubmit = async (e: React.FormEvent) => {
+            e.preventDefault();
+            setAdvFeedback(null);
+            const amt = Number(advAmount);
+            if (!advAmount || isNaN(amt) || amt <= 0) {
+              setAdvFeedback({ type: 'error', text: 'Please enter a valid advance amount greater than 0.' });
+              return;
+            }
+            setAdvSubmitting(true);
+            try {
+              const nowSL = getSriLankanLocalDateTime();
+              const nowISO = new Date().toISOString();
+              const newAdv: SalaryAdvance = {
+                id: `adv-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                employeeId: employee.id,
+                employeeName: employee.fullName,
+                employeeCode: employee.employeeCode,
+                amount: amt,
+                description: advDescription.trim() || undefined,
+                recordedAt: nowISO,
+                workMonth: nowSL.dateStr.slice(0, 7),
+                createdUserId: employee.userId || employee.id,
+                createdAt: nowISO,
+              };
+              await onAddAdvance(newAdv);
+              setAdvAmount('');
+              setAdvDescription('');
+              setAdvFeedback({
+                type: 'success',
+                text: `Rs. ${amt.toLocaleString()} salary advance recorded & synced to Google Sheets!`,
+              });
+            } finally {
+              setAdvSubmitting(false);
+            }
+          };
+
+          const handlePettyCashSubmit = async (e: React.FormEvent) => {
+            e.preventDefault();
+            setPcFeedback(null);
+            const amt = Number(pcAmount);
+            if (!pcAmount || isNaN(amt) || amt <= 0) {
+              setPcFeedback({ type: 'error', text: 'Please enter a valid petty cash amount greater than 0.' });
+              return;
+            }
+            if (!pcDescription.trim()) {
+              setPcFeedback({
+                type: 'error',
+                text: 'Reason / Description is required for petty cash records.',
+              });
+              return;
+            }
+            setPcSubmitting(true);
+            try {
+              const nowSL = getSriLankanLocalDateTime();
+              const nowISO = new Date().toISOString();
+              const newRec: PettyCashRecord = {
+                id: `pc-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                employeeId: employee.id,
+                employeeName: employee.fullName,
+                employeeCode: employee.employeeCode,
+                recordType: pcType,
+                amount: amt,
+                description: pcDescription.trim(),
+                recordedAt: nowISO,
+                workMonth: nowSL.dateStr.slice(0, 7),
+                createdUserId: employee.userId || employee.id,
+                createdAt: nowISO,
+              };
+              await onAddPettyCash(newRec);
+              setPcAmount('');
+              setPcDescription('');
+              setPcFeedback({
+                type: 'success',
+                text: `Petty cash (${pcType}) Rs. ${amt.toLocaleString()} recorded & synced to Google Sheets!`,
+              });
+            } finally {
+              setPcSubmitting(false);
+            }
+          };
+
+          return (
+            <div className="space-y-4">
+              {/* Sub-tab Switcher: Salary Advance vs Petty Cash */}
+              <div className="grid grid-cols-2 bg-slate-200/80 p-1 rounded-2xl border border-slate-300/60">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCashSubTab('advance');
+                    setAdvFeedback(null);
+                  }}
+                  className={`py-2.5 rounded-xl text-xs font-extrabold transition-all ${
+                    cashSubTab === 'advance'
+                      ? 'bg-[#02353C] text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <div>Salary Advance</div>
+                  <div className="sinhala-text text-[10px] font-semibold opacity-90">වැටුප් අත්තිකාරම්</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCashSubTab('petty_cash');
+                    setPcFeedback(null);
+                  }}
+                  className={`py-2.5 rounded-xl text-xs font-extrabold transition-all ${
+                    cashSubTab === 'petty_cash'
+                      ? 'bg-[#02353C] text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <div>Petty Cash</div>
+                  <div className="sinhala-text text-[10px] font-semibold opacity-90">සුළු මුදල් (සමාගම්)</div>
+                </button>
+              </div>
+
+              {/* SUB-TAB 1: SALARY ADVANCE */}
+              {cashSubTab === 'advance' && (
+                <div className="space-y-4">
+                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center justify-between">
+                    <div>
+                      <p className="text-[11px] font-bold text-amber-800 uppercase">
+                        This Month Advances ({currentMonth})
+                      </p>
+                      <p className="text-xl font-black text-amber-950 mt-0.5">
+                        Rs. {totalMonthAdvance.toLocaleString()}
+                      </p>
+                      <p className="text-[10px] text-amber-700 mt-0.5">
+                        Deducted from your final monthly salary
+                      </p>
+                    </div>
+                    <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                      <Wallet className="w-6 h-6" />
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleAdvanceSubmit} className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-extrabold text-[#02353C]">
+                        Record Salary Advance / අත්තිකාරම්
+                      </h2>
+                      <span className="text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-1 rounded-lg">
+                        Auto: {liveNow.dateStr} {liveNow.timeStr}
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Advance Amount (LKR) / මුදල *
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="any"
+                        required
+                        value={advAmount}
+                        onChange={(e) => setAdvAmount(e.target.value)}
+                        placeholder="e.g. 5000"
+                        className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-base font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#2EAF7D]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Description / විස්තරය <span className="text-slate-400 font-normal">(Optional)</span>
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={advDescription}
+                        onChange={(e) => setAdvDescription(e.target.value)}
+                        placeholder="Optional note (e.g. Family need, mid-month advance)"
+                        className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2EAF7D]"
+                      />
+                    </div>
+
+                    {advFeedback && (
+                      <div
+                        className={`p-3 rounded-xl text-xs font-bold ${
+                          advFeedback.type === 'success'
+                            ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                            : 'bg-rose-50 border border-rose-200 text-rose-700'
+                        }`}
+                      >
+                        {advFeedback.text}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={advSubmitting}
+                      className="w-full py-3.5 bg-[#02353C] hover:bg-[#03444d] text-white font-extrabold text-sm rounded-xl shadow-md transition-all disabled:opacity-60"
+                    >
+                      {advSubmitting ? 'Recording...' : 'Submit Advance / සුරකින්න'}
+                    </button>
+                  </form>
+
+                  {/* Recent Advances List */}
+                  <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Recent Advances ({myAdvances.length})
+                    </h3>
+                    {myAdvances.length === 0 ? (
+                      <p className="text-xs text-slate-400 text-center py-4">No advances recorded yet.</p>
+                    ) : (
+                      myAdvances.slice(0, 10).map((adv) => (
+                        <div
+                          key={adv.id}
+                          className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center"
+                        >
+                          <div>
+                            <p className="text-xs font-bold text-slate-800">
+                              {adv.description || 'Salary Advance'}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {new Date(adv.recordedAt).toLocaleString('en-LK', {
+                                timeZone: 'Asia/Colombo',
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              })}
+                            </p>
+                          </div>
+                          <span className="text-sm font-black text-amber-700">
+                            - Rs. {adv.amount.toLocaleString()}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* SUB-TAB 2: PETTY CASH (COMPANY USE) */}
+              {cashSubTab === 'petty_cash' && (
+                <div className="space-y-4">
+                  {/* Balance Summary Cards */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-center">
+                      <p className="text-[10px] font-bold text-emerald-700 uppercase">Received</p>
+                      <p className="text-sm font-black text-emerald-900 mt-0.5">
+                        Rs. {totalPCReceived.toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="bg-rose-50 border border-rose-200 rounded-xl p-2.5 text-center">
+                      <p className="text-[10px] font-bold text-rose-700 uppercase">Spent</p>
+                      <p className="text-sm font-black text-rose-900 mt-0.5">
+                        Rs. {totalPCSpent.toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="bg-blue-50 border border-blue-200 rounded-xl p-2.5 text-center">
+                      <p className="text-[10px] font-bold text-blue-700 uppercase">Balance</p>
+                      <p className="text-sm font-black text-blue-900 mt-0.5">
+                        Rs. {pcBalance.toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="px-3 py-2 bg-blue-50/70 border border-blue-200 rounded-xl text-[11px] text-blue-800 font-semibold text-center">
+                    Company petty cash is <strong>NOT</strong> deducted from your salary.
+                  </div>
+
+                  <form onSubmit={handlePettyCashSubmit} className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-extrabold text-[#02353C]">
+                        Record Petty Cash / සුළු මුදල්
+                      </h2>
+                      <span className="text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-1 rounded-lg">
+                        Auto: {liveNow.dateStr} {liveNow.timeStr}
+                      </span>
+                    </div>
+
+                    {/* Type Selector: RECEIVED vs SPENT */}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setPcType('RECEIVED')}
+                        className={`p-3 rounded-xl border-2 flex items-center justify-center gap-2 text-xs font-extrabold transition-all ${
+                          pcType === 'RECEIVED'
+                            ? 'bg-emerald-50 border-[#2EAF7D] text-emerald-900 shadow-sm'
+                            : 'bg-slate-50 border-slate-200 text-slate-500'
+                        }`}
+                      >
+                        <ArrowDownCircle className="w-4 h-4 text-[#2EAF7D]" />
+                        <span>Received / ලැබුණු</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPcType('SPENT')}
+                        className={`p-3 rounded-xl border-2 flex items-center justify-center gap-2 text-xs font-extrabold transition-all ${
+                          pcType === 'SPENT'
+                            ? 'bg-rose-50 border-[#F87171] text-rose-900 shadow-sm'
+                            : 'bg-slate-50 border-slate-200 text-slate-500'
+                        }`}
+                      >
+                        <ArrowUpCircle className="w-4 h-4 text-[#F87171]" />
+                        <span>Spent / වියදම්</span>
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        {pcType === 'RECEIVED' ? 'Amount Received (LKR) *' : 'Amount Spent (LKR) *'}
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="any"
+                        required
+                        value={pcAmount}
+                        onChange={(e) => setPcAmount(e.target.value)}
+                        placeholder="e.g. 2500"
+                        className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-base font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#2EAF7D]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Reason / Description * <span className="text-rose-600 font-bold">(Required)</span>
+                      </label>
+                      <textarea
+                        rows={2}
+                        required
+                        value={pcDescription}
+                        onChange={(e) => setPcDescription(e.target.value)}
+                        placeholder={
+                          pcType === 'RECEIVED'
+                            ? 'e.g. Received from HR for site materials / transport'
+                            : 'e.g. Bought PVC pipes & nails for Colombo site'
+                        }
+                        className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2EAF7D]"
+                      />
+                    </div>
+
+                    {pcFeedback && (
+                      <div
+                        className={`p-3 rounded-xl text-xs font-bold ${
+                          pcFeedback.type === 'success'
+                            ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                            : 'bg-rose-50 border border-rose-200 text-rose-700'
+                        }`}
+                      >
+                        {pcFeedback.text}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={pcSubmitting}
+                      className={`w-full py-3.5 text-white font-extrabold text-sm rounded-xl shadow-md transition-all disabled:opacity-60 ${
+                        pcType === 'RECEIVED'
+                          ? 'bg-[#2EAF7D] hover:bg-[#259b6c]'
+                          : 'bg-[#F87171] hover:bg-[#EF4444]'
+                      }`}
+                    >
+                      {pcSubmitting
+                        ? 'Recording...'
+                        : pcType === 'RECEIVED'
+                        ? 'Save Received Petty Cash'
+                        : 'Save Spent Petty Cash'}
+                    </button>
+                  </form>
+
+                  {/* Recent Petty Cash List */}
+                  <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Recent Petty Cash ({myPettyCash.length})
+                    </h3>
+                    {myPettyCash.length === 0 ? (
+                      <p className="text-xs text-slate-400 text-center py-4">No petty cash records yet.</p>
+                    ) : (
+                      [...myPettyCash].reverse().slice(0, 12).map((rec) => (
+                        <div
+                          key={rec.id}
+                          className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
+                                  rec.recordType === 'RECEIVED'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {rec.recordType}
+                              </span>
+                              <p className="text-xs font-bold text-slate-800 truncate">{rec.description}</p>
+                            </div>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              {new Date(rec.recordedAt).toLocaleString('en-LK', {
+                                timeZone: 'Asia/Colombo',
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              })}
+                            </p>
+                          </div>
+                          <span
+                            className={`text-sm font-black shrink-0 ${
+                              rec.recordType === 'RECEIVED' ? 'text-emerald-700' : 'text-rose-700'
+                            }`}
+                          >
+                            {rec.recordType === 'RECEIVED' ? '+' : '-'} Rs. {rec.amount.toLocaleString()}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {activeTab === 'profile' && (
           <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
             <h2 className="text-base font-bold text-[#02353C] flex items-center gap-2">
@@ -479,7 +929,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       </main>
 
       {/* Bottom Navigation */}
-      <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t border-slate-200 px-6 py-2.5 flex justify-around shadow-lg">
+      <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t border-slate-200 px-4 py-2.5 flex justify-around shadow-lg">
         <button
           onClick={() => setActiveTab('home')}
           className={`flex flex-col items-center gap-1 ${
@@ -488,6 +938,15 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         >
           <HomeIcon className="w-5 h-5" />
           <span className="text-[11px]">Home</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('cash')}
+          className={`flex flex-col items-center gap-1 ${
+            activeTab === 'cash' ? 'text-[#2EAF7D] font-bold' : 'text-slate-400'
+          }`}
+        >
+          <Wallet className="w-5 h-5" />
+          <span className="text-[11px]">Cash</span>
         </button>
         <button
           onClick={() => setActiveTab('history')}

@@ -88,3 +88,32 @@ export interface AttendanceState {
   lastEventTime: string | null;
   lastEventType: EventType | null;
 }
+
+export interface SalaryAdvance {
+  id: string;
+  employeeId: string;
+  employeeName?: string;
+  employeeCode?: string;
+  amount: number;
+  description?: string;        // Optional
+  recordedAt: string;          // Auto-recorded ISO timestamp
+  workMonth: string;           // YYYY-MM (Asia/Colombo)
+  createdUserId: string;
+  createdAt: string;
+}
+
+export type PettyCashType = 'RECEIVED' | 'SPENT';
+
+export interface PettyCashRecord {
+  id: string;
+  employeeId: string;
+  employeeName?: string;
+  employeeCode?: string;
+  recordType: PettyCashType;   // RECEIVED from company or SPENT for company
+  amount: number;
+  description: string;         // Mandatory reason
+  recordedAt: string;          // Auto-recorded ISO timestamp
+  workMonth: string;           // YYYY-MM (Asia/Colombo)
+  createdUserId: string;
+  createdAt: string;
+}

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { User, Employee, Site, AttendanceEvent } from './types';
+import { User, Employee, Site, AttendanceEvent, SalaryAdvance, PettyCashRecord } from './types';
 import { EmployeeDashboard } from './components/EmployeeDashboard';
 import { ManagementDashboard } from './components/ManagementDashboard';
 import { LoginPage } from './components/LoginPage';
@@ -14,8 +14,14 @@ import {
   apiCreateSite,
   apiUpdateSite,
   apiDeleteSite,
+  apiFetchAdvances,
+  apiRecordAdvance,
+  apiFetchPettyCash,
+  apiRecordPettyCash,
   getLocalAttendanceEvents,
   saveLocalAttendanceEvents,
+  getLocalAdvances,
+  getLocalPettyCash,
 } from './lib/api';
 import { LogOut, KeyRound } from 'lucide-react';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
@@ -72,6 +78,8 @@ export function App() {
   });
   // Start with locally stored events or empty array - NO hardcoded dummy events
   const [attendanceEvents, setAttendanceEvents] = useState<AttendanceEvent[]>(() => getLocalAttendanceEvents());
+  const [advances, setAdvances] = useState<SalaryAdvance[]>(() => getLocalAdvances());
+  const [pettyCashRecords, setPettyCashRecords] = useState<PettyCashRecord[]>(() => getLocalPettyCash());
 
   // Restore authenticated session and sync attendance, employees, and sites on mount
   useEffect(() => {
@@ -107,6 +115,10 @@ export function App() {
         localStorage.setItem('cnw_sites_list', JSON.stringify(apiSites));
       }
     });
+
+    // Load salary advances and petty cash records from Cloudflare D1 / API
+    apiFetchAdvances().then((list) => setAdvances(list));
+    apiFetchPettyCash().then((list) => setPettyCashRecords(list));
   }, []);
 
   const handleLogout = () => {
@@ -234,6 +246,16 @@ export function App() {
     });
   };
 
+  const handleAddAdvance = async (advance: SalaryAdvance) => {
+    setAdvances((prev) => [advance, ...prev]);
+    await apiRecordAdvance(advance);
+  };
+
+  const handleAddPettyCash = async (record: PettyCashRecord) => {
+    setPettyCashRecords((prev) => [...prev, record]);
+    await apiRecordPettyCash(record);
+  };
+
   // If not logged in, show Login Screen
   if (!currentUser) {
     return (
@@ -250,6 +272,8 @@ export function App() {
           apiFetchAttendance().then((events) => {
             setAttendanceEvents(events);
           });
+          apiFetchAdvances().then((list) => setAdvances(list));
+          apiFetchPettyCash().then((list) => setPettyCashRecords(list));
         }}
         onEmployeeSynced={(emp) => handleUpsertLocalEmployee(emp)}
       />
@@ -291,8 +315,12 @@ export function App() {
         employee={activeEmployee}
         sites={sites}
         events={attendanceEvents}
+        advances={advances}
+        pettyCashRecords={pettyCashRecords}
         onAddEvent={handleAddEvent}
         onCorrectOff={handleCorrectOff}
+        onAddAdvance={handleAddAdvance}
+        onAddPettyCash={handleAddPettyCash}
         onLogout={handleLogout}
       />
     );
@@ -339,6 +367,8 @@ export function App() {
           employees={employees}
           sites={sites}
           attendanceEvents={attendanceEvents}
+          advances={advances}
+          pettyCashRecords={pettyCashRecords}
           onAddEmployee={handleAddEmployee}
           onUpdateEmployee={handleUpdateEmployee}
           onDeleteEmployee={handleDeleteEmployee}

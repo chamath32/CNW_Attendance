@@ -518,6 +518,125 @@ export default {
         );
       }
 
+      // 10. Salary Advances API (Deducted from Employee's Final Monthly Salary)
+      if (path === '/api/advances' && request.method === 'GET') {
+        const { results } = await env.DB.prepare(
+          `SELECT a.id, a.employee_id as employeeId, e.full_name as employeeName, e.employee_code as employeeCode,
+                  a.amount, a.description, a.recorded_at as recordedAt, a.work_month as workMonth,
+                  a.created_by_user_id as createdUserId, a.created_at as createdAt
+           FROM salary_advances a
+           LEFT JOIN employees e ON e.id = a.employee_id
+           ORDER BY a.recorded_at DESC
+           LIMIT 500`
+        ).all();
+        return new Response(JSON.stringify(results), { headers: corsHeaders });
+      }
+
+      if (path === '/api/advances' && request.method === 'POST') {
+        const body: any = await request.json();
+        const serverTime = new Date().toISOString();
+        const amount = Number(body.amount);
+
+        if (!body.employeeId || isNaN(amount) || amount <= 0) {
+          return new Response(
+            JSON.stringify({ error: 'Valid employeeId and positive amount are required.' }),
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        const id = body.id || `adv-${Date.now()}`;
+        const recordedAt = body.recordedAt || serverTime;
+        const workMonth = body.workMonth || recordedAt.slice(0, 7);
+
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO salary_advances (
+            id, employee_id, amount, description, recorded_at, work_month, created_by_user_id, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          id,
+          body.employeeId,
+          amount,
+          body.description ? String(body.description).trim() : null,
+          recordedAt,
+          workMonth,
+          body.createdUserId || body.employeeId,
+          serverTime
+        ).run();
+
+        return new Response(
+          JSON.stringify({ success: true, id, recordedAt }),
+          { status: 201, headers: corsHeaders }
+        );
+      }
+
+      // 11. Petty Cash API (Company Expenses — NOT Deducted from Employee Salary)
+      if (path === '/api/petty-cash' && request.method === 'GET') {
+        const { results } = await env.DB.prepare(
+          `SELECT p.id, p.employee_id as employeeId, e.full_name as employeeName, e.employee_code as employeeCode,
+                  p.record_type as recordType, p.amount, p.description, p.recorded_at as recordedAt,
+                  p.work_month as workMonth, p.created_by_user_id as createdUserId, p.created_at as createdAt
+           FROM petty_cash_records p
+           LEFT JOIN employees e ON e.id = p.employee_id
+           ORDER BY p.recorded_at ASC
+           LIMIT 1000`
+        ).all();
+        return new Response(JSON.stringify(results), { headers: corsHeaders });
+      }
+
+      if (path === '/api/petty-cash' && request.method === 'POST') {
+        const body: any = await request.json();
+        const serverTime = new Date().toISOString();
+        const amount = Number(body.amount);
+        const recordType = (body.recordType || '').toUpperCase();
+        const description = (body.description || '').trim();
+
+        if (!body.employeeId || isNaN(amount) || amount <= 0) {
+          return new Response(
+            JSON.stringify({ error: 'Valid employeeId and positive amount are required.' }),
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        if (recordType !== 'RECEIVED' && recordType !== 'SPENT') {
+          return new Response(
+            JSON.stringify({ error: 'recordType must be RECEIVED or SPENT.' }),
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        if (!description) {
+          return new Response(
+            JSON.stringify({ error: 'Description / reason is mandatory for petty cash records.' }),
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        const id = body.id || `pc-${Date.now()}`;
+        const recordedAt = body.recordedAt || serverTime;
+        const workMonth = body.workMonth || recordedAt.slice(0, 7);
+
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO petty_cash_records (
+            id, employee_id, record_type, amount, description, recorded_at, work_month, created_by_user_id, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          id,
+          body.employeeId,
+          recordType,
+          amount,
+          description,
+          recordedAt,
+          workMonth,
+          body.createdUserId || body.employeeId,
+          serverTime
+        ).run();
+
+        return new Response(
+          JSON.stringify({ success: true, id, recordedAt }),
+          { status: 201, headers: corsHeaders }
+        );
+      }
+
       // Fallback to static assets if non-API route was caught here
       if (env.ASSETS) {
         return await env.ASSETS.fetch(request);

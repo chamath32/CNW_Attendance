@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { UserRole, Employee, Site, AttendanceEvent } from '../types';
+import { UserRole, Employee, Site, AttendanceEvent, SalaryAdvance, PettyCashRecord } from '../types';
 import { calculateDailyPayroll } from '../lib/payroll';
+import { downloadPettyCashPDF } from '../lib/pdf-export';
 import {
   Users,
   Building2,
@@ -18,6 +19,8 @@ import {
   Edit,
   Download,
   KeyRound,
+  Wallet,
+  FileText,
 } from 'lucide-react';
 
 interface ManagementDashboardProps {
@@ -25,6 +28,8 @@ interface ManagementDashboardProps {
   employees: Employee[];
   sites: Site[];
   attendanceEvents: AttendanceEvent[];
+  advances: SalaryAdvance[];
+  pettyCashRecords: PettyCashRecord[];
   onAddEmployee?: (emp: Employee, password: string) => Promise<{ success: boolean; error?: string }>;
   onUpdateEmployee?: (emp: Employee, previousFullName?: string, newPassword?: string) => Promise<{ success: boolean; error?: string }>;
   onDeleteEmployee?: (empId: string) => void;
@@ -40,6 +45,8 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
   employees,
   sites,
   attendanceEvents,
+  advances,
+  pettyCashRecords,
   onAddEmployee,
   onUpdateEmployee,
   onDeleteEmployee,
@@ -49,7 +56,11 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
   onChangePassword,
   onLogout,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'employees' | 'payroll' | 'audit'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'employees' | 'payroll' | 'cash' | 'audit'>('overview');
+  const [selectedCashMonth, setSelectedCashMonth] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}`;
+  });
   const [payrollStatus, setPayrollStatus] = useState<'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED'>('DRAFT');
   const [rejectReason, setRejectReason] = useState<string>('');
   const [showRejectBox, setShowRejectBox] = useState<boolean>(false);
@@ -143,6 +154,8 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
   const totalPayable = dailyPayrolls.reduce((sum, item) => sum + (item.calc?.netDailyPay || 0), 0);
   const totalOTHours = dailyPayrolls.reduce((sum, item) => sum + (item.calc?.overtimeHours || 0), 0);
   const totalDeductions = dailyPayrolls.reduce((sum, item) => sum + (item.calc?.shortageDeduction || 0), 0);
+  const totalAdvancesAll = advances.reduce((sum, a) => sum + (a.amount || 0), 0);
+  const finalNetPayable = Math.max(0, totalPayable - totalAdvancesAll);
 
   // Employee Form submit (HR Manager Only -> D1 + Google Sheets)
   const handleSaveEmployee = async () => {
@@ -347,6 +360,12 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
       ]);
     });
 
+    // Sum employee salary advances for the selected billing month
+    const empMonthAdvances = advances
+      .filter((a) => a.employeeId === emp.id && (a.workMonth || a.recordedAt.slice(0, 7)) === selectedMonthForReport)
+      .reduce((s, a) => s + a.amount, 0);
+    const empFinalNetSalary = Math.max(0, totPay - empMonthAdvances);
+
     // Build structured individual CSV
     const csvLines = [
       `"CNW ENGINEERING (PVT) LTD — INDIVIDUAL ATTENDANCE & PAYROLL REPORT"`,
@@ -365,7 +384,9 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
       `"Total Paid Hours",${totPaid.toFixed(2)}`,
       `"Total Overtime (OT) Hours",${totOT.toFixed(2)}`,
       `"Total Shortage Hours",${totShortage.toFixed(2)}`,
-      `"TOTAL NET PAYABLE (LKR)",${totPay.toFixed(2)}`,
+      `"GROSS SALARY PAYABLE (LKR)",${totPay.toFixed(2)}`,
+      `"LESS: SALARY ADVANCES (LKR)",-${empMonthAdvances.toFixed(2)}`,
+      `"FINAL NET PAYABLE SALARY (LKR)",${empFinalNetSalary.toFixed(2)}`,
     ];
 
     const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -425,14 +446,25 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                 Employees & Sites
               </button>
               {currentRole !== 'SYSTEM_ADMIN' && (
-                <button
-                  onClick={() => setActiveTab('payroll')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                    activeTab === 'payroll' ? 'bg-white text-[#02353C] shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Payroll & Approvals
-                </button>
+                <>
+                  <button
+                    onClick={() => setActiveTab('payroll')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                      activeTab === 'payroll' ? 'bg-white text-[#02353C] shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Payroll & Approvals
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('cash')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
+                      activeTab === 'cash' ? 'bg-white text-[#02353C] shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Wallet className="w-3.5 h-3.5 text-[#2EAF7D]" />
+                    <span>Advances & Petty Cash</span>
+                  </button>
+                </>
               )}
             </div>
 
@@ -498,9 +530,11 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
 
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
                 <div>
-                  <p className="text-xs font-semibold text-slate-500">Daily Payable</p>
-                  <h3 className="text-2xl font-black text-emerald-700 mt-1">Rs. {totalPayable.toLocaleString()}</h3>
-                  <p className="text-[11px] text-slate-500 font-medium">Shortage: Rs. {totalDeductions}</p>
+                  <p className="text-xs font-semibold text-slate-500">Final Net Payable</p>
+                  <h3 className="text-2xl font-black text-emerald-700 mt-1">Rs. {finalNetPayable.toLocaleString()}</h3>
+                  <p className="text-[11px] text-amber-700 font-medium">
+                    Advances: -Rs. {totalAdvancesAll.toLocaleString()} &bull; Shortage: Rs. {totalDeductions}
+                  </p>
                 </div>
                 <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
                   <DollarSign className="w-6 h-6" />
@@ -1005,6 +1039,204 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
             )}
           </div>
         )}
+
+        {/* Tab: Advances & Petty Cash Management (HR Manager & CEO) */}
+        {activeTab === 'cash' && currentRole !== 'SYSTEM_ADMIN' && (() => {
+          const monthAdvances = advances.filter(
+            (a) => (a.workMonth || a.recordedAt.slice(0, 7)) === selectedCashMonth
+          );
+          const monthPettyCash = pettyCashRecords
+            .filter((p) => (p.workMonth || p.recordedAt.slice(0, 7)) === selectedCashMonth)
+            .sort((a, b) => new Date(a.recordedAt).getTime() - new Date(b.recordedAt).getTime());
+
+          const totalMonthAdvances = monthAdvances.reduce((s, a) => s + a.amount, 0);
+          const totalPCReceived = monthPettyCash
+            .filter((p) => p.recordType === 'RECEIVED')
+            .reduce((s, p) => s + p.amount, 0);
+          const totalPCSpent = monthPettyCash
+            .filter((p) => p.recordType === 'SPENT')
+            .reduce((s, p) => s + p.amount, 0);
+          const pcBalance = totalPCReceived - totalPCSpent;
+
+          let runningBal = 0;
+          const pettyCashRows = monthPettyCash.map((r) => {
+            const emp = employees.find((e) => e.id === r.employeeId);
+            runningBal += r.recordType === 'RECEIVED' ? r.amount : -r.amount;
+            return {
+              ...r,
+              resolvedName: r.employeeName || emp?.fullName || r.employeeId,
+              runningBal,
+            };
+          });
+
+          return (
+            <div className="space-y-6">
+              {/* Top Filter & PDF Download Bar */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                <div>
+                  <h3 className="text-lg font-bold text-[#02353C] flex items-center gap-2">
+                    <Wallet className="w-5 h-5 text-[#2EAF7D]" />
+                    Salary Advances &amp; Company Petty Cash
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Salary advances are automatically deducted from monthly salary. Petty cash is tracked separately for company expenses.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                  <input
+                    type="month"
+                    value={selectedCashMonth}
+                    onChange={(e) => setSelectedCashMonth(e.target.value)}
+                    className="p-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
+                  />
+                  <button
+                    onClick={() => downloadPettyCashPDF(selectedCashMonth, pettyCashRecords, employees)}
+                    className="px-4 py-2.5 bg-[#02353C] hover:bg-[#03444d] text-white font-bold text-xs rounded-xl flex items-center gap-2 shadow-sm transition-all"
+                  >
+                    <FileText className="w-4 h-4 text-[#3FD0C9]" />
+                    <span>Download Petty Cash PDF ({selectedCashMonth})</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Petty Cash Section */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                  <div>
+                    <h4 className="text-base font-bold text-[#02353C]">Company Petty Cash Ledger ({selectedCashMonth})</h4>
+                    <p className="text-xs text-slate-500">All employees&apos; received &amp; spent company cash — NOT deducted from salary</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-xs font-bold">
+                    <span className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      Received: Rs. {totalPCReceived.toLocaleString()}
+                    </span>
+                    <span className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-800 border border-rose-200">
+                      Spent: Rs. {totalPCSpent.toLocaleString()}
+                    </span>
+                    <span className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-900 border border-blue-200">
+                      Balance: Rs. {pcBalance.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+
+                {pettyCashRows.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-6">
+                    No petty cash records for {selectedCashMonth}.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-600 uppercase tracking-wider font-semibold border-y border-slate-200">
+                        <tr>
+                          <th className="py-3 px-3">Date &amp; Time</th>
+                          <th className="py-3 px-3">Employee</th>
+                          <th className="py-3 px-3">Type</th>
+                          <th className="py-3 px-3">Description / Reason</th>
+                          <th className="py-3 px-3 text-right">Received (LKR)</th>
+                          <th className="py-3 px-3 text-right">Spent (LKR)</th>
+                          <th className="py-3 px-3 text-right">Balance (LKR)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 font-medium">
+                        {pettyCashRows.map((row) => (
+                          <tr key={row.id} className="hover:bg-slate-50/80">
+                            <td className="py-2.5 px-3 text-slate-500">
+                              {new Date(row.recordedAt).toLocaleString('en-LK', {
+                                timeZone: 'Asia/Colombo',
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              })}
+                            </td>
+                            <td className="py-2.5 px-3 font-bold text-slate-800">{row.resolvedName}</td>
+                            <td className="py-2.5 px-3">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  row.recordType === 'RECEIVED'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {row.recordType}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700">{row.description}</td>
+                            <td className="py-2.5 px-3 text-right font-bold text-emerald-700">
+                              {row.recordType === 'RECEIVED' ? `Rs. ${row.amount.toLocaleString()}` : '-'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-bold text-rose-700">
+                              {row.recordType === 'SPENT' ? `Rs. ${row.amount.toLocaleString()}` : '-'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-black text-blue-900">
+                              Rs. {row.runningBal.toLocaleString()}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Salary Advances Section */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                  <div>
+                    <h4 className="text-base font-bold text-[#02353C]">Salary Advances Taken ({selectedCashMonth})</h4>
+                    <p className="text-xs text-slate-500">Automatically deducted from each employee&apos;s calculated monthly salary</p>
+                  </div>
+                  <span className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 text-xs font-extrabold">
+                    Total Advances: Rs. {totalMonthAdvances.toLocaleString()}
+                  </span>
+                </div>
+
+                {monthAdvances.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-6">
+                    No salary advances recorded for {selectedCashMonth}.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-600 uppercase tracking-wider font-semibold border-y border-slate-200">
+                        <tr>
+                          <th className="py-3 px-3">Date &amp; Time</th>
+                          <th className="py-3 px-3">Employee</th>
+                          <th className="py-3 px-3">Description (Optional)</th>
+                          <th className="py-3 px-3 text-right">Advance Amount (LKR)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 font-medium">
+                        {monthAdvances.map((adv) => {
+                          const emp = employees.find((e) => e.id === adv.employeeId);
+                          return (
+                            <tr key={adv.id} className="hover:bg-slate-50/80">
+                              <td className="py-2.5 px-3 text-slate-500">
+                                {new Date(adv.recordedAt).toLocaleString('en-LK', {
+                                  timeZone: 'Asia/Colombo',
+                                  dateStyle: 'medium',
+                                  timeStyle: 'short',
+                                })}
+                              </td>
+                              <td className="py-2.5 px-3 font-bold text-slate-800">
+                                {adv.employeeName || emp?.fullName || adv.employeeId}
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-600">
+                                {adv.description || <span className="text-slate-400 italic">No description</span>}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-black text-amber-700">
+                                - Rs. {adv.amount.toLocaleString()}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Employee Modal (Add / Edit - HR Manager Only) */}
