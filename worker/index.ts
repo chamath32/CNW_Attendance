@@ -83,19 +83,53 @@ export default {
         const body: any = await request.json();
         const serverTime = new Date().toISOString();
         const id = body.id || `site-${Date.now()}`;
+        let siteCode = (body.siteCode || `CNW-S${Date.now().toString().slice(-3)}`).trim();
+
+        // Check if site_code already exists (active or soft-deleted)
+        const existingCode: any = await env.DB.prepare(
+          'SELECT id, is_active FROM sites WHERE LOWER(site_code) = LOWER(?)'
+        ).bind(siteCode).first();
+
+        if (existingCode) {
+          if (!existingCode.is_active) {
+            // Free up the code from the previously soft-deleted site
+            await env.DB.prepare(
+              'UPDATE sites SET site_code = ? WHERE id = ?'
+            ).bind(`${siteCode}-arch-${Date.now()}`, existingCode.id).run();
+          } else {
+            // Active site already uses this code -> make new code unique
+            siteCode = `${siteCode}-${Date.now().toString().slice(-3)}`;
+          }
+        }
+
         await env.DB.prepare(
           `INSERT INTO sites (id, site_code, name, location, address, is_active, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
         ).bind(
           id,
-          body.siteCode || `CNW-S${Date.now().toString().slice(-2)}`,
-          body.name,
-          body.location,
-          body.address || null,
+          siteCode,
+          body.name.trim(),
+          body.location.trim(),
+          body.address ? body.address.trim() : null,
           serverTime,
           serverTime
         ).run();
-        return new Response(JSON.stringify({ success: true, id }), { status: 201, headers: corsHeaders });
+
+        return new Response(
+          JSON.stringify({
+            success: true,
+            id,
+            site: {
+              id,
+              siteCode,
+              name: body.name.trim(),
+              location: body.location.trim(),
+              address: body.address ? body.address.trim() : undefined,
+              isActive: true,
+            },
+          }),
+          { status: 201, headers: corsHeaders }
+        );
       }
 
       if (path.startsWith('/api/sites/') && request.method === 'PUT') {
@@ -118,9 +152,10 @@ export default {
       if (path.startsWith('/api/sites/') && request.method === 'DELETE') {
         const siteId = path.replace('/api/sites/', '');
         const serverTime = new Date().toISOString();
+        // Free up site_code upon soft-delete so future sites can reuse codes cleanly
         await env.DB.prepare(
-          'UPDATE sites SET is_active = 0, updated_at = ? WHERE id = ?'
-        ).bind(serverTime, siteId).run();
+          "UPDATE sites SET is_active = 0, site_code = site_code || '-del-' || ?, updated_at = ? WHERE id = ?"
+        ).bind(Date.now().toString(), serverTime, siteId).run();
         return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
       }
 
