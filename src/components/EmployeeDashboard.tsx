@@ -905,14 +905,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 <span className="text-slate-500">Designation</span>
                 <span className="font-semibold">{employee.designation || 'Site Worker'}</span>
               </div>
-              <div className="flex justify-between py-2 border-b border-slate-100">
-                <span className="text-slate-500">Daily Salary Rate</span>
-                <span className="font-bold text-emerald-700">Rs. {(employee.currentDailyRate ?? 2000).toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between py-2 border-b border-slate-100">
-                <span className="text-slate-500">Overtime Rate</span>
-                <span className="font-bold text-emerald-700">Rs. {(employee.currentOtRate ?? 300).toLocaleString()} / hr</span>
-              </div>
             </div>
 
             {onLogout && (
