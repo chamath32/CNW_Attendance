@@ -6,6 +6,8 @@ import { LoginPage } from './components/LoginPage';
 import {
   apiFetchAttendance,
   apiRecordAttendance,
+  apiUpdateAttendance,
+  apiDeleteAttendance,
   apiFetchEmployees,
   apiFetchSites,
   apiCreateEmployee,
@@ -256,6 +258,34 @@ export function App() {
     await apiRecordPettyCash(record);
   };
 
+  // HR Manager: Manually Edit or Delete any Attendance Record
+  const handleUpdateAttendanceEvent = async (updatedEvent: AttendanceEvent) => {
+    setAttendanceEvents((prev) => prev.map((e) => (e.id === updatedEvent.id ? updatedEvent : e)));
+    const emp = employees.find((e) => e.id === updatedEvent.employeeId);
+    const site = sites.find((s) => s.id === updatedEvent.siteId);
+    await apiUpdateAttendance(
+      updatedEvent,
+      emp?.fullName || updatedEvent.employeeName,
+      site?.name || updatedEvent.siteName,
+      emp?.currentDailyRate,
+      emp?.currentOtRate
+    );
+  };
+
+  const handleDeleteAttendanceEvent = async (eventId: string) => {
+    const target = attendanceEvents.find((e) => e.id === eventId);
+    setAttendanceEvents((prev) => prev.filter((e) => e.id !== eventId));
+    if (target) {
+      const emp = employees.find((e) => e.id === target.employeeId);
+      await apiDeleteAttendance(
+        target,
+        emp?.fullName || target.employeeName,
+        emp?.currentDailyRate,
+        emp?.currentOtRate
+      );
+    }
+  };
+
   // If not logged in, show Login Screen
   if (!currentUser) {
     return (
@@ -375,6 +405,9 @@ export function App() {
           onAddSite={handleAddSite}
           onUpdateSite={handleUpdateSite}
           onDeleteSite={handleDeleteSite}
+          onAddAttendanceEvent={handleAddEvent}
+          onUpdateAttendanceEvent={handleUpdateAttendanceEvent}
+          onDeleteAttendanceEvent={handleDeleteAttendanceEvent}
           onChangePassword={() => setIsChangePasswordOpen(true)}
           onLogout={handleLogout}
         />

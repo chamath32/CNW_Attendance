@@ -36,6 +36,9 @@ interface ManagementDashboardProps {
   onAddSite?: (site: Site) => void;
   onUpdateSite?: (site: Site) => void;
   onDeleteSite?: (siteId: string) => void;
+  onAddAttendanceEvent?: (event: AttendanceEvent) => Promise<void>;
+  onUpdateAttendanceEvent?: (event: AttendanceEvent) => Promise<void>;
+  onDeleteAttendanceEvent?: (eventId: string) => Promise<void>;
   onChangePassword?: () => void;
   onLogout?: () => void;
 }
@@ -53,6 +56,9 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
   onAddSite,
   onUpdateSite,
   onDeleteSite,
+  onAddAttendanceEvent,
+  onUpdateAttendanceEvent,
+  onDeleteAttendanceEvent,
   onChangePassword,
   onLogout,
 }) => {
@@ -61,6 +67,39 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
     const now = new Date();
     return `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}`;
   });
+
+  // HR Attendance Search, Filter, Edit & Manual Add State
+  const [attSearchQuery, setAttSearchQuery] = useState<string>('');
+  const [attFilterMonth, setAttFilterMonth] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}`;
+  });
+  const [editingAtt, setEditingAtt] = useState<AttendanceEvent | null>(null);
+  const [attForm, setAttForm] = useState({
+    eventType: 'OFF' as 'START' | 'MOVE' | 'OFF',
+    siteId: '',
+    date: '',
+    time: '',
+    reason: 'Corrected by HR Manager',
+  });
+  const [addingAttOpen, setAddingAttOpen] = useState<boolean>(false);
+  const [newAttForm, setNewAttForm] = useState({
+    employeeId: '',
+    eventType: 'OFF' as 'START' | 'MOVE' | 'OFF',
+    siteId: '',
+    date: '',
+    time: '17:00',
+    reason: 'Employee forgot to tap OFF — recorded by HR',
+  });
+
+  const toSLDateAndTime = (iso: string) => {
+    const d = new Date(iso);
+    const sl = new Date(d.getTime() + 5.5 * 60 * 60 * 1000);
+    return {
+      date: sl.toISOString().split('T')[0],
+      time: `${sl.getUTCHours().toString().padStart(2, '0')}:${sl.getUTCMinutes().toString().padStart(2, '0')}`,
+    };
+  };
   const [payrollStatus, setPayrollStatus] = useState<'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED'>('DRAFT');
   const [rejectReason, setRejectReason] = useState<string>('');
   const [showRejectBox, setShowRejectBox] = useState<boolean>(false);
@@ -551,82 +590,182 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
           )}
         </div>
 
-        {/* Tab: Overview / Attendance Stream */}
-        {activeTab === 'overview' && (
-          <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
-            <div className="flex justify-between items-center">
-              <div>
-                <h3 className="text-lg font-bold text-[#02353C]">Real-Time Attendance Audit Log</h3>
-                <p className="text-xs text-slate-500">Append-only attendance events stream</p>
-              </div>
-            </div>
+        {/* Tab: Overview / Attendance Stream (with HR Search, Edit & Delete) */}
+        {activeTab === 'overview' && (() => {
+          const filteredAttendance = [...attendanceEvents]
+            .reverse()
+            .filter((evt) => {
+              const emp = employees.find((e) => e.id === evt.employeeId);
+              const empName = (evt.employeeName || emp?.fullName || emp?.callingName || evt.employeeId).toLowerCase();
+              const empCode = (emp?.employeeCode || '').toLowerCase();
+              const q = attSearchQuery.trim().toLowerCase();
+              const matchesSearch = !q || empName.includes(q) || empCode.includes(q);
+              const slDate = toSLDateAndTime(evt.effectiveEventTime).date;
+              const matchesMonth = !attFilterMonth || slDate.startsWith(attFilterMonth);
+              return matchesSearch && matchesMonth;
+            });
 
-            {attendanceEvents.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 text-sm">
-                No attendance events logged yet.
+          return (
+            <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+                <div>
+                  <h3 className="text-lg font-bold text-[#02353C]">Real-Time Attendance Audit Log</h3>
+                  <p className="text-xs text-slate-500">
+                    {currentRole === 'HR_MANAGER'
+                      ? 'Search by employee or month — HR Manager can edit, delete, or add missing OFF records.'
+                      : 'Attendance events stream across all sites'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                  <input
+                    type="text"
+                    value={attSearchQuery}
+                    onChange={(e) => setAttSearchQuery(e.target.value)}
+                    placeholder="Search employee name..."
+                    className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 w-44 focus:outline-none focus:ring-2 focus:ring-[#2EAF7D]"
+                  />
+                  <input
+                    type="month"
+                    value={attFilterMonth}
+                    onChange={(e) => setAttFilterMonth(e.target.value)}
+                    className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
+                  />
+                  {attFilterMonth && (
+                    <button
+                      onClick={() => setAttFilterMonth('')}
+                      className="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-[11px] font-bold"
+                      title="Show all months"
+                    >
+                      All
+                    </button>
+                  )}
+                  {currentRole === 'HR_MANAGER' && onAddAttendanceEvent && (
+                    <button
+                      onClick={() => {
+                        const todaySL = toSLDateAndTime(new Date().toISOString()).date;
+                        setNewAttForm({
+                          employeeId: employees[0]?.id || '',
+                          eventType: 'OFF',
+                          siteId: sites[0]?.id || '',
+                          date: todaySL,
+                          time: '17:00',
+                          reason: 'Employee forgot to tap OFF — recorded by HR',
+                        });
+                        setAddingAttOpen(true);
+                      }}
+                      className="px-3 py-2 bg-[#02353C] hover:bg-[#03444d] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-sm"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#3FD0C9]" />
+                      <span>Add Missing Record</span>
+                    </button>
+                  )}
+                </div>
               </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-y border-slate-200">
-                    <tr>
-                      <th className="py-3 px-4">Event</th>
-                      <th className="py-3 px-4">Site</th>
-                      <th className="py-3 px-4">Effective Time</th>
-                      <th className="py-3 px-4">Adjustment Audit</th>
-                      <th className="py-3 px-4">Sync Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 font-medium">
-                    {[...attendanceEvents].reverse().map((evt) => {
-                      const site = sites.find((s) => s.id === evt.siteId);
-                      return (
-                        <tr key={evt.id} className="hover:bg-slate-50/80">
-                          <td className="py-3 px-4">
-                            <span
-                              className={`px-2 py-0.5 rounded font-black text-[11px] ${
-                                evt.eventType === 'START'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : evt.eventType === 'MOVE'
-                                  ? 'bg-blue-100 text-blue-800'
-                                  : 'bg-rose-100 text-rose-800'
-                              }`}
-                            >
-                              {evt.eventType}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 font-bold text-slate-800">{site?.name}</td>
-                          <td className="py-3 px-4 font-bold text-[#02353C]">
-                            {new Date(evt.effectiveEventTime).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </td>
-                          <td className="py-3 px-4">
-                            {evt.wasTimeAdjusted ? (
-                              <span className="text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                                Changed: {evt.adjustmentReason}
+
+              {filteredAttendance.length === 0 ? (
+                <div className="py-12 text-center text-slate-400 text-sm">
+                  No attendance events found for the selected filter.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-y border-slate-200">
+                      <tr>
+                        <th className="py-3 px-3">Employee</th>
+                        <th className="py-3 px-3">Event</th>
+                        <th className="py-3 px-3">Site</th>
+                        <th className="py-3 px-3">Date &amp; Time (SL)</th>
+                        <th className="py-3 px-3">Audit / Reason</th>
+                        {currentRole === 'HR_MANAGER' && <th className="py-3 px-3 text-right">HR Actions</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium">
+                      {filteredAttendance.map((evt) => {
+                        const emp = employees.find((e) => e.id === evt.employeeId);
+                        const site = sites.find((s) => s.id === evt.siteId);
+                        const empLabel = evt.employeeName || emp?.fullName || emp?.callingName || evt.employeeId;
+                        return (
+                          <tr key={evt.id} className="hover:bg-slate-50/80">
+                            <td className="py-3 px-3 font-bold text-slate-800">{empLabel}</td>
+                            <td className="py-3 px-3">
+                              <span
+                                className={`px-2 py-0.5 rounded font-black text-[11px] ${
+                                  evt.eventType === 'START'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : evt.eventType === 'MOVE'
+                                    ? 'bg-purple-100 text-purple-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {evt.eventType}
                               </span>
-                            ) : (
-                              <span className="text-slate-400">Auto-filled</span>
+                            </td>
+                            <td className="py-3 px-3 font-semibold text-slate-700">{site?.name || evt.siteName || evt.siteId}</td>
+                            <td className="py-3 px-3 font-bold text-[#02353C]">
+                              {new Date(evt.effectiveEventTime).toLocaleString('en-LK', {
+                                timeZone: 'Asia/Colombo',
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              })}
+                            </td>
+                            <td className="py-3 px-3">
+                              {evt.wasTimeAdjusted ? (
+                                <span className="text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                                  {evt.adjustmentReason || 'Edited'}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">Auto-filled</span>
+                              )}
+                            </td>
+                            {currentRole === 'HR_MANAGER' && (
+                              <td className="py-3 px-3 text-right">
+                                <div className="inline-flex items-center gap-1">
+                                  {onUpdateAttendanceEvent && (
+                                    <button
+                                      onClick={() => {
+                                        const sl = toSLDateAndTime(evt.effectiveEventTime);
+                                        setEditingAtt(evt);
+                                        setAttForm({
+                                          eventType: evt.eventType,
+                                          siteId: evt.siteId,
+                                          date: sl.date,
+                                          time: sl.time,
+                                          reason: evt.adjustmentReason || 'Corrected by HR Manager',
+                                        });
+                                      }}
+                                      className="p-1.5 text-slate-600 hover:text-[#02353C] hover:bg-slate-200 rounded-lg transition-colors"
+                                      title="Edit Attendance Record"
+                                    >
+                                      <Edit className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {onDeleteAttendanceEvent && (
+                                    <button
+                                      onClick={() => {
+                                        if (window.confirm(`Delete this ${evt.eventType} record for ${empLabel}?`)) {
+                                          onDeleteAttendanceEvent(evt.id);
+                                        }
+                                      }}
+                                      className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
+                                      title="Delete Attendance Record"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
                             )}
-                          </td>
-                          <td className="py-3 px-4">
-                            {evt.isOfflineCreated ? (
-                              <span className="text-amber-600 font-semibold">Synced from offline queue</span>
-                            ) : (
-                              <span className="text-emerald-600 font-semibold">Direct Online</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Tab: Employees & Sites (Full HR CRUD) */}
         {activeTab === 'employees' && (
@@ -1460,6 +1599,250 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                 className="py-2.5 rounded-xl font-bold text-white bg-[#02353C] hover:bg-[#03444d]"
               >
                 Save Site
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* HR Manager: Edit Attendance Record Modal */}
+      {editingAtt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 border border-slate-200 space-y-4">
+            <div>
+              <h3 className="text-lg font-bold text-[#02353C]">Edit Attendance Record</h3>
+              <p className="text-xs text-slate-500">
+                Updates Cloudflare D1 and Google Sheets immediately.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Event Type</label>
+                  <select
+                    value={attForm.eventType}
+                    onChange={(e) => setAttForm({ ...attForm, eventType: e.target.value as 'START' | 'MOVE' | 'OFF' })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold"
+                  >
+                    <option value="START">START</option>
+                    <option value="MOVE">MOVE</option>
+                    <option value="OFF">OFF</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Site</label>
+                  <select
+                    value={attForm.siteId}
+                    onChange={(e) => setAttForm({ ...attForm, siteId: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold"
+                  >
+                    {sites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Date (SL)</label>
+                  <input
+                    type="date"
+                    value={attForm.date}
+                    onChange={(e) => setAttForm({ ...attForm, date: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Time (SL)</label>
+                  <input
+                    type="time"
+                    value={attForm.time}
+                    onChange={(e) => setAttForm({ ...attForm, time: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">HR Correction Reason</label>
+                <input
+                  type="text"
+                  value={attForm.reason}
+                  onChange={(e) => setAttForm({ ...attForm, reason: e.target.value })}
+                  placeholder="e.g. Employee forgot to tap OFF"
+                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2">
+              <button
+                onClick={() => setEditingAtt(null)}
+                className="py-2.5 rounded-xl border border-slate-300 font-semibold text-slate-700 bg-slate-100 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  if (!attForm.date || !attForm.time || !onUpdateAttendanceEvent) return;
+                  const newISO = new Date(`${attForm.date}T${attForm.time}:00+05:30`).toISOString();
+                  await onUpdateAttendanceEvent({
+                    ...editingAtt,
+                    eventType: attForm.eventType,
+                    siteId: attForm.siteId,
+                    effectiveEventTime: newISO,
+                    wasTimeAdjusted: true,
+                    adjustmentReason: attForm.reason.trim() || 'Corrected by HR Manager',
+                  });
+                  setEditingAtt(null);
+                }}
+                className="py-2.5 rounded-xl font-bold text-white bg-[#02353C] hover:bg-[#03444d] text-xs"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* HR Manager: Add Missing Attendance Record Modal (e.g., Forgotten OFF) */}
+      {addingAttOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 border border-slate-200 space-y-4">
+            <div>
+              <h3 className="text-lg font-bold text-[#02353C]">Add Missing Attendance Record</h3>
+              <p className="text-xs text-slate-500">
+                Use this if an employee forgot to tap OFF or START on a specific day.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Employee</label>
+                <select
+                  value={newAttForm.employeeId}
+                  onChange={(e) => setNewAttForm({ ...newAttForm, employeeId: e.target.value })}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold"
+                >
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName} ({emp.employeeCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Event Type</label>
+                  <select
+                    value={newAttForm.eventType}
+                    onChange={(e) => setNewAttForm({ ...newAttForm, eventType: e.target.value as 'START' | 'MOVE' | 'OFF' })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold"
+                  >
+                    <option value="OFF">OFF (Close Shift)</option>
+                    <option value="START">START</option>
+                    <option value="MOVE">MOVE</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Site</label>
+                  <select
+                    value={newAttForm.siteId}
+                    onChange={(e) => setNewAttForm({ ...newAttForm, siteId: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold"
+                  >
+                    {sites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Date (SL)</label>
+                  <input
+                    type="date"
+                    value={newAttForm.date}
+                    onChange={(e) => setNewAttForm({ ...newAttForm, date: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Time (SL)</label>
+                  <input
+                    type="time"
+                    value={newAttForm.time}
+                    onChange={(e) => setNewAttForm({ ...newAttForm, time: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">HR Reason</label>
+                <input
+                  type="text"
+                  value={newAttForm.reason}
+                  onChange={(e) => setNewAttForm({ ...newAttForm, reason: e.target.value })}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2">
+              <button
+                onClick={() => setAddingAttOpen(false)}
+                className="py-2.5 rounded-xl border border-slate-300 font-semibold text-slate-700 bg-slate-100 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  if (!newAttForm.employeeId || !newAttForm.date || !newAttForm.time || !onAddAttendanceEvent) return;
+                  const emp = employees.find((e) => e.id === newAttForm.employeeId);
+                  const site = sites.find((s) => s.id === newAttForm.siteId);
+                  const effectiveISO = new Date(`${newAttForm.date}T${newAttForm.time}:00+05:30`).toISOString();
+                  const nowISO = new Date().toISOString();
+
+                  // If adding an OFF, link to the employee's latest unclosed START session if present
+                  const empStart = [...attendanceEvents]
+                    .reverse()
+                    .find((e) => e.employeeId === newAttForm.employeeId && e.eventType === 'START');
+                  const sessionGroupId =
+                    newAttForm.eventType === 'OFF' && empStart
+                      ? empStart.sessionGroupId
+                      : `sess-hr-${Date.now()}`;
+
+                  await onAddAttendanceEvent({
+                    id: `evt-hr-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                    sessionGroupId,
+                    employeeId: newAttForm.employeeId,
+                    siteId: newAttForm.siteId,
+                    employeeName: emp?.fullName,
+                    siteName: site?.name,
+                    eventType: newAttForm.eventType,
+                    deviceTimestamp: nowISO,
+                    isOfflineCreated: false,
+                    rawPopulatedTime: effectiveISO,
+                    effectiveEventTime: effectiveISO,
+                    wasTimeAdjusted: true,
+                    adjustmentReason: newAttForm.reason.trim() || 'Recorded manually by HR Manager',
+                    createdUserId: 'usr-hr-001',
+                    createdAt: nowISO,
+                  });
+                  setAddingAttOpen(false);
+                }}
+                className="py-2.5 rounded-xl font-bold text-white bg-[#02353C] hover:bg-[#03444d] text-xs"
+              >
+                Save Record
               </button>
             </div>
           </div>

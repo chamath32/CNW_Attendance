@@ -202,6 +202,85 @@ export async function apiRecordAttendance(
 }
 
 /**
+ * HR Manager: Edit an existing attendance event in D1 + Google Sheets
+ */
+export async function apiUpdateAttendance(
+  event: AttendanceEvent,
+  employeeName?: string,
+  siteName?: string,
+  dailyRate?: number,
+  otRate?: number
+): Promise<boolean> {
+  // 1. Update local cache
+  const current = getLocalAttendanceEvents();
+  const updated = current.map((e) => (e.id === event.id ? event : e));
+  saveLocalAttendanceEvents(updated);
+
+  // 2. Update Cloudflare D1
+  try {
+    await fetch(`/api/attendance/${encodeURIComponent(event.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventType: event.eventType,
+        siteId: event.siteId,
+        effectiveEventTime: event.effectiveEventTime,
+        adjustmentReason: event.adjustmentReason || 'Edited by HR Manager',
+      }),
+    });
+  } catch {}
+
+  // 3. Re-sync updated event to Google Sheet
+  syncToGoogleSheet(event, employeeName, siteName, dailyRate, otRate);
+  return true;
+}
+
+/**
+ * HR Manager: Delete an attendance event from D1 + clear in Google Sheets
+ */
+export async function apiDeleteAttendance(
+  event: AttendanceEvent,
+  employeeName?: string,
+  dailyRate?: number,
+  otRate?: number
+): Promise<boolean> {
+  // 1. Remove from local cache
+  const current = getLocalAttendanceEvents();
+  const updated = current.filter((e) => e.id !== event.id);
+  saveLocalAttendanceEvents(updated);
+
+  // 2. Delete from Cloudflare D1
+  try {
+    await fetch(`/api/attendance/${encodeURIComponent(event.id)}`, {
+      method: 'DELETE',
+    });
+  } catch {}
+
+  // 3. Clear cell in Google Sheet
+  const webhookUrl = localStorage.getItem(STORAGE_KEY_GSHEET_WEBHOOK) || DEFAULT_GSHEET_WEBHOOK;
+  if (webhookUrl) {
+    try {
+      await fetch(webhookUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'DELETE_ATTENDANCE',
+          id: event.id,
+          employeeName: employeeName || event.employeeName || event.employeeId,
+          eventType: event.eventType,
+          effectiveEventTime: event.effectiveEventTime,
+          dailyRate: dailyRate ?? 2000,
+          otRate: otRate ?? 300,
+        }),
+      });
+    } catch {}
+  }
+
+  return true;
+}
+
+/**
  * Map raw database row (snake_case) or frontend object to Employee
  */
 export function mapToEmployee(row: any): Employee {

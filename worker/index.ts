@@ -365,6 +365,49 @@ export default {
         );
       }
 
+      // 5b. HR Manager: Edit Attendance Event API
+      if (path.startsWith('/api/attendance/') && request.method === 'PUT') {
+        const eventId = path.replace('/api/attendance/', '');
+        const body: any = await request.json();
+
+        await env.DB.prepare(
+          `UPDATE attendance_events
+           SET event_type = ?, site_id = ?, effective_event_time = ?,
+               was_time_adjusted = 1, adjustment_reason = ?
+           WHERE id = ?`
+        ).bind(
+          body.eventType,
+          body.siteId,
+          body.effectiveEventTime,
+          body.adjustmentReason || 'Edited by HR Manager',
+          eventId
+        ).run();
+
+        return new Response(
+          JSON.stringify({ success: true, id: eventId }),
+          { status: 200, headers: corsHeaders }
+        );
+      }
+
+      // 5c. HR Manager: Delete Attendance Event API
+      if (path.startsWith('/api/attendance/') && request.method === 'DELETE') {
+        const eventId = path.replace('/api/attendance/', '');
+
+        // Remove any child correction rows referencing this event first
+        await env.DB.prepare(
+          'DELETE FROM attendance_corrections WHERE attendance_event_id = ?'
+        ).bind(eventId).run();
+
+        await env.DB.prepare(
+          'DELETE FROM attendance_events WHERE id = ?'
+        ).bind(eventId).run();
+
+        return new Response(
+          JSON.stringify({ success: true, deletedId: eventId }),
+          { status: 200, headers: corsHeaders }
+        );
+      }
+
       // 6. Offline Batch Sync API (Synchronizes pending records accumulated on phone)
       if (path === '/api/attendance/sync' && request.method === 'POST') {
         const { events }: { events: any[] } = await request.json();

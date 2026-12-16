@@ -55,6 +55,33 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
+    // 3b. HR MANAGER: DELETE ATTENDANCE RECORD
+    if (action === "DELETE_ATTENDANCE") {
+      var delDate = new Date(data.effectiveEventTime || new Date().toISOString());
+      var delMonth = Utilities.formatDate(delDate, "Asia/Colombo", "yyyy-MM");
+      var delDay = parseInt(Utilities.formatDate(delDate, "Asia/Colombo", "d"), 10);
+      var delEmp = data.employeeName || "Employee";
+      var delType = (data.eventType || "").toUpperCase();
+      var delSheet = ss.getSheetByName(delMonth);
+      if (delSheet) {
+        var delCol = getOrCreateEmployeeColumns(delSheet, delEmp);
+        var delRow = 2 + delDay;
+        if (delType === "START") {
+          delSheet.getRange(delRow, delCol).clearContent();
+          delSheet.getRange(delRow, delCol + 2).clearContent();
+          delSheet.getRange(delRow, delCol + 3).clearContent();
+        } else if (delType === "OFF") {
+          delSheet.getRange(delRow, delCol + 1).clearContent();
+          delSheet.getRange(delRow, delCol + 3).clearContent();
+        } else if (delType === "MOVE") {
+          delSheet.getRange(delRow, delCol + 2).clearContent();
+        }
+        recalculateEmployeeMonthlySummary(ss, delSheet, delMonth, delEmp, delCol, Number(data.dailyRate) || 2000, Number(data.otRate) || 300);
+      }
+      return ContentService.createTextOutput(JSON.stringify({ status: "success", action: "DELETE_ATTENDANCE" }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     // 4. ATTENDANCE EVENT RECORDING (START / MOVE / OFF)
     var eventDateStr = data.effectiveEventTime || new Date().toISOString();
     var eventDate = new Date(eventDateStr);
