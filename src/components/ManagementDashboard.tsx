@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
 import { UserRole, Employee, Site, AttendanceEvent, SalaryAdvance, PettyCashRecord } from '../types';
-import { calculateDailyPayroll } from '../lib/payroll';
+import { calculateDailyPayroll, round2 } from '../lib/payroll';
 import { downloadPettyCashPDF } from '../lib/pdf-export';
 import {
   Users,
   Building2,
-  DollarSign,
   ShieldCheck,
   CheckCircle,
   XCircle,
@@ -190,11 +189,11 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
     }
   });
 
-  const totalPayable = dailyPayrolls.reduce((sum, item) => sum + (item.calc?.netDailyPay || 0), 0);
-  const totalOTHours = dailyPayrolls.reduce((sum, item) => sum + (item.calc?.overtimeHours || 0), 0);
-  const totalDeductions = dailyPayrolls.reduce((sum, item) => sum + (item.calc?.shortageDeduction || 0), 0);
-  const totalAdvancesAll = advances.reduce((sum, a) => sum + (a.amount || 0), 0);
-  const finalNetPayable = Math.max(0, totalPayable - totalAdvancesAll);
+  const totalPayable = round2(dailyPayrolls.reduce((sum, item) => sum + (item.calc?.netDailyPay || 0), 0));
+  const totalOTHours = round2(dailyPayrolls.reduce((sum, item) => sum + (item.calc?.overtimeHours || 0), 0));
+  const totalDeductions = round2(dailyPayrolls.reduce((sum, item) => sum + (item.calc?.shortageDeduction || 0), 0));
+  const totalAdvancesAll = round2(advances.reduce((sum, a) => sum + (a.amount || 0), 0));
+  const finalNetPayable = round2(Math.max(0, totalPayable - totalAdvancesAll));
 
   // Employee Form submit (HR Manager Only -> D1 + Google Sheets)
   const handleSaveEmployee = async () => {
@@ -559,7 +558,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
                 <div>
                   <p className="text-xs font-semibold text-slate-500">Total OT Recorded</p>
-                  <h3 className="text-2xl font-black text-[#02353C] mt-1">{totalOTHours} hrs</h3>
+                  <h3 className="text-2xl font-black text-[#02353C] mt-1">{Number(totalOTHours.toFixed(2))} hrs</h3>
                   <p className="text-[11px] text-amber-600 font-medium">All hours past 5:00 PM</p>
                 </div>
                 <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
@@ -572,11 +571,11 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                   <p className="text-xs font-semibold text-slate-500">Final Net Payable</p>
                   <h3 className="text-2xl font-black text-emerald-700 mt-1">Rs. {finalNetPayable.toLocaleString()}</h3>
                   <p className="text-[11px] text-amber-700 font-medium">
-                    Advances: -Rs. {totalAdvancesAll.toLocaleString()} &bull; Shortage: Rs. {totalDeductions}
+                    Advances: -Rs. {totalAdvancesAll.toLocaleString()} &bull; Shortage: Rs. {totalDeductions.toLocaleString()}
                   </p>
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                  <DollarSign className="w-6 h-6" />
+                <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-black text-base">
+                  Rs.
                 </div>
               </div>
             </>
@@ -1011,16 +1010,16 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                           `${new Date(row.startEvt!.effectiveEventTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} → ${new Date(row.offEvt!.effectiveEventTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
                         )}
                       </td>
-                      <td className="py-3 px-3">{row.calc?.elapsedHours ?? '-'} h</td>
-                      <td className="py-3 px-3">{row.calc?.unpaidBreakHours ?? '-'} h</td>
-                      <td className="py-3 px-3 font-bold text-[#02353C]">{row.calc?.paidHours ?? '-'} h</td>
-                      <td className="py-3 px-3 text-amber-700 font-bold">{row.calc?.overtimeHours ?? 0} h</td>
+                      <td className="py-3 px-3">{row.calc ? Number(row.calc.elapsedHours.toFixed(2)) : '-'} h</td>
+                      <td className="py-3 px-3">{row.calc ? Number(row.calc.unpaidBreakHours.toFixed(2)) : '-'} h</td>
+                      <td className="py-3 px-3 font-bold text-[#02353C]">{row.calc ? Number(row.calc.paidHours.toFixed(2)) : '-'} h</td>
+                      <td className="py-3 px-3 text-amber-700 font-bold">{row.calc ? Number(row.calc.overtimeHours.toFixed(2)) : 0} h</td>
                       <td className="py-3 px-3 text-rose-600">
-                        {row.calc?.shortageHours ? `-${row.calc.shortageHours}h (Rs. ${row.calc.shortageDeduction})` : '0'}
+                        {row.calc?.shortageHours ? `-${Number(row.calc.shortageHours.toFixed(2))}h (Rs. ${round2(row.calc.shortageDeduction).toLocaleString()})` : '0'}
                       </td>
-                      <td className="py-3 px-3">Rs. {row.calc?.basePay ?? row.employee.currentDailyRate}</td>
+                      <td className="py-3 px-3">Rs. {round2(row.calc?.basePay ?? row.employee.currentDailyRate).toLocaleString()}</td>
                       <td className="py-3 px-3 font-black text-emerald-700">
-                        Rs. {row.calc?.netDailyPay.toLocaleString() ?? '-'}
+                        Rs. {row.calc ? round2(row.calc.netDailyPay).toLocaleString() : '-'}
                       </td>
                     </tr>
                   ))}
