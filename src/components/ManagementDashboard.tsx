@@ -67,6 +67,16 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
     return `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}`;
   });
 
+  // CEO Live Site Workforce Filter
+  const [ceoSelectedSiteId, setCeoSelectedSiteId] = useState<string>('ALL');
+
+  // HR & CEO Per-Employee Salary + Advances Summary Filter
+  const [salarySummarySearch, setSalarySummarySearch] = useState<string>('');
+  const [salarySummaryMonth, setSalarySummaryMonth] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}`;
+  });
+
   // HR Attendance Search, Filter, Edit & Manual Add State
   const [attSearchQuery, setAttSearchQuery] = useState<string>('');
   const [attFilterMonth, setAttFilterMonth] = useState<string>(() => {
@@ -589,10 +599,10 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
           )}
         </div>
 
-        {/* Tab: Overview / Attendance Stream (with HR Search, Edit & Delete) */}
+        {/* Tab: Overview / Attendance Stream (with CEO Live Site Workforce & LIFO Attendance Log) */}
         {activeTab === 'overview' && (() => {
           const filteredAttendance = [...attendanceEvents]
-            .reverse()
+            .sort((a, b) => new Date(b.effectiveEventTime).getTime() - new Date(a.effectiveEventTime).getTime())
             .filter((evt) => {
               const emp = employees.find((e) => e.id === evt.employeeId);
               const empName = (evt.employeeName || emp?.fullName || emp?.callingName || evt.employeeId).toLowerCase();
@@ -604,8 +614,138 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
               return matchesSearch && matchesMonth;
             });
 
+          // CEO Live Active Workers per Site (employees whose latest event is START or MOVE, not OFF)
+          const activeWorkers = employees
+            .map((emp) => {
+              const empEvents = attendanceEvents
+                .filter((e) => e.employeeId === emp.id)
+                .sort((a, b) => new Date(b.effectiveEventTime).getTime() - new Date(a.effectiveEventTime).getTime());
+              const latest = empEvents[0];
+              if (!latest || latest.eventType === 'OFF') return null;
+              const site = sites.find((s) => s.id === latest.siteId);
+              return {
+                employee: emp,
+                latestEvent: latest,
+                siteId: latest.siteId,
+                siteName: site?.name || latest.siteName || latest.siteId,
+                siteLocation: site?.location || '',
+              };
+            })
+            .filter((item): item is NonNullable<typeof item> => item !== null)
+            .sort(
+              (a, b) =>
+                new Date(b.latestEvent.effectiveEventTime).getTime() -
+                new Date(a.latestEvent.effectiveEventTime).getTime()
+            );
+
+          const ceoFilteredWorkers =
+            ceoSelectedSiteId === 'ALL'
+              ? activeWorkers
+              : activeWorkers.filter((w) => w.siteId === ceoSelectedSiteId);
+
           return (
-            <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+            <div className="space-y-6">
+              {/* CEO ONLY: Currently Working Employees by Site */}
+              {currentRole === 'CEO' && (
+                <div className="bg-white rounded-2xl p-6 border border-emerald-200 shadow-sm space-y-4">
+                  <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#2EAF7D] animate-pulse" />
+                        <h3 className="text-lg font-bold text-[#02353C]">
+                          Live Site Workforce — Currently Working ({ceoFilteredWorkers.length})
+                        </h3>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Select any construction site to view all employees currently clocked in there.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 w-full md:w-auto">
+                      <select
+                        value={ceoSelectedSiteId}
+                        onChange={(e) => setCeoSelectedSiteId(e.target.value)}
+                        className="w-full md:w-64 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-[#02353C] focus:outline-none focus:ring-2 focus:ring-[#2EAF7D]"
+                      >
+                        <option value="ALL">All Sites ({activeWorkers.length} working)</option>
+                        {sites.map((s) => {
+                          const count = activeWorkers.filter((w) => w.siteId === s.id).length;
+                          return (
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({count} working)
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  </div>
+
+                  {ceoFilteredWorkers.length === 0 ? (
+                    <div className="py-8 text-center text-slate-400 text-xs bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                      No employees are currently clocked in at{' '}
+                      {ceoSelectedSiteId === 'ALL'
+                        ? 'any site'
+                        : sites.find((s) => s.id === ceoSelectedSiteId)?.name || 'this site'}
+                      .
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-emerald-50/70 text-[#02353C] uppercase tracking-wider font-semibold border-y border-emerald-200/80">
+                          <tr>
+                            <th className="py-3 px-3">Employee</th>
+                            <th className="py-3 px-3">Designation</th>
+                            <th className="py-3 px-3">Current Site</th>
+                            <th className="py-3 px-3">Last Action</th>
+                            <th className="py-3 px-3">Since (SL Time)</th>
+                            <th className="py-3 px-3 text-right">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-medium">
+                          {ceoFilteredWorkers.map((w) => (
+                            <tr key={w.employee.id} className="hover:bg-slate-50/80">
+                              <td className="py-3 px-3 font-bold text-slate-800">
+                                {w.employee.fullName}{' '}
+                                <span className="text-[11px] font-normal text-slate-400">({w.employee.employeeCode})</span>
+                              </td>
+                              <td className="py-3 px-3 text-slate-600">{w.employee.designation}</td>
+                              <td className="py-3 px-3 font-bold text-[#02353C]">
+                                {w.siteName}
+                                {w.siteLocation && <span className="text-slate-400 font-normal"> • {w.siteLocation}</span>}
+                              </td>
+                              <td className="py-3 px-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded font-black text-[10px] ${
+                                    w.latestEvent.eventType === 'START'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-purple-100 text-purple-800'
+                                  }`}
+                                >
+                                  {w.latestEvent.eventType}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 text-slate-600">
+                                {new Date(w.latestEvent.effectiveEventTime).toLocaleString('en-LK', {
+                                  timeZone: 'Asia/Colombo',
+                                  dateStyle: 'medium',
+                                  timeStyle: 'short',
+                                })}
+                              </td>
+                              <td className="py-3 px-3 text-right">
+                                <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  WORKING NOW
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
               <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
                 <div>
                   <h3 className="text-lg font-bold text-[#02353C]">Real-Time Attendance Audit Log</h3>
@@ -762,6 +902,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                   </table>
                 </div>
               )}
+            </div>
             </div>
           );
         })()}
@@ -954,12 +1095,144 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
         )}
 
         {/* Tab: Payroll & Approval */}
-        {activeTab === 'payroll' && currentRole !== 'SYSTEM_ADMIN' && (
+        {activeTab === 'payroll' && currentRole !== 'SYSTEM_ADMIN' && (() => {
+          // Sort Daily Payrolls newest-first (LIFO)
+          const sortedDailyPayrolls = [...dailyPayrolls].sort((a, b) => {
+            const tA = a.startEvt ? new Date(a.startEvt.effectiveEventTime).getTime() : 0;
+            const tB = b.startEvt ? new Date(b.startEvt.effectiveEventTime).getTime() : 0;
+            return tB - tA;
+          });
+
+          // Per-Employee Salary, Working Days, OT & Advances Summary (HR Manager & CEO)
+          const empSalarySummaries = employees
+            .filter((emp) => {
+              const q = salarySummarySearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                emp.fullName.toLowerCase().includes(q) ||
+                emp.callingName.toLowerCase().includes(q) ||
+                emp.employeeCode.toLowerCase().includes(q)
+              );
+            })
+            .map((emp) => {
+              const empPayrolls = dailyPayrolls.filter((row) => {
+                if (row.employee?.id !== emp.id || !row.calc || !row.startEvt) return false;
+                if (!salarySummaryMonth) return true;
+                const slDate = toSLDateAndTime(row.startEvt.effectiveEventTime).date;
+                return slDate.startsWith(salarySummaryMonth);
+              });
+
+              const workingDays = empPayrolls.length;
+              const totalOT = round2(empPayrolls.reduce((s, r) => s + (r.calc?.overtimeHours || 0), 0));
+              const grossSalary = round2(empPayrolls.reduce((s, r) => s + (r.calc?.netDailyPay || 0), 0));
+
+              const empAdvances = advances.filter((a) => {
+                if (a.employeeId !== emp.id) return false;
+                if (!salarySummaryMonth) return true;
+                return (a.workMonth || a.recordedAt.slice(0, 7)) === salarySummaryMonth;
+              });
+              const totalAdv = round2(empAdvances.reduce((s, a) => s + (a.amount || 0), 0));
+              const netToPay = round2(Math.max(0, grossSalary - totalAdv));
+
+              return {
+                employee: emp,
+                workingDays,
+                totalOT,
+                grossSalary,
+                totalAdv,
+                netToPay,
+              };
+            });
+
+          return (
+          <div className="space-y-6">
+          {/* Employee Salary, Working Days, OT & Advance Deduction Summary (HR & CEO) */}
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-[#02353C]">
+                  Employee Salary &amp; Advances Summary ({salarySummaryMonth || 'All Time'})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Filter by employee name or month to view working days, OT hours, gross salary, advances taken, and net amount remaining to pay.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                <input
+                  type="text"
+                  value={salarySummarySearch}
+                  onChange={(e) => setSalarySummarySearch(e.target.value)}
+                  placeholder="Filter by employee name..."
+                  className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 w-48 focus:outline-none focus:ring-2 focus:ring-[#2EAF7D]"
+                />
+                <input
+                  type="month"
+                  value={salarySummaryMonth}
+                  onChange={(e) => setSalarySummaryMonth(e.target.value)}
+                  className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
+                />
+                {salarySummaryMonth && (
+                  <button
+                    onClick={() => setSalarySummaryMonth('')}
+                    className="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-[11px] font-bold"
+                    title="Show all months"
+                  >
+                    All
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {empSalarySummaries.length === 0 ? (
+              <p className="text-xs text-slate-400 text-center py-6">No matching employees found.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-600 uppercase tracking-wider font-semibold border-y border-slate-200">
+                    <tr>
+                      <th className="py-3 px-3">Employee</th>
+                      <th className="py-3 px-3 text-right">Working Days</th>
+                      <th className="py-3 px-3 text-right">Total OT (hrs)</th>
+                      <th className="py-3 px-3 text-right">Gross Salary (LKR)</th>
+                      <th className="py-3 px-3 text-right">Total Advances (LKR)</th>
+                      <th className="py-3 px-3 text-right">Net Payable (LKR)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-medium">
+                    {empSalarySummaries.map((item) => (
+                      <tr key={item.employee.id} className="hover:bg-slate-50/80">
+                        <td className="py-3 px-3">
+                          <p className="font-bold text-slate-800">{item.employee.fullName}</p>
+                          <p className="text-[11px] text-slate-400">
+                            {item.employee.employeeCode} &bull; {item.employee.designation}
+                          </p>
+                        </td>
+                        <td className="py-3 px-3 text-right font-bold text-[#02353C]">{item.workingDays} days</td>
+                        <td className="py-3 px-3 text-right font-bold text-amber-700">
+                          {Number(item.totalOT.toFixed(2))} hrs
+                        </td>
+                        <td className="py-3 px-3 text-right font-semibold text-slate-700">
+                          Rs. {item.grossSalary.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-3 text-right font-bold text-amber-700">
+                          {item.totalAdv > 0 ? `- Rs. ${item.totalAdv.toLocaleString()}` : 'Rs. 0'}
+                        </td>
+                        <td className="py-3 px-3 text-right font-black text-emerald-700 text-sm">
+                          Rs. {item.netToPay.toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-6">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
               <div>
                 <h3 className="text-lg font-bold text-[#02353C]">Daily & Monthly Payroll</h3>
-                <p className="text-xs text-slate-500">Calculated strictly according to CNW rules confirmed by owner</p>
+                <p className="text-xs text-slate-500">Calculated strictly according to CNW rules confirmed by owner (Newest first)</p>
               </div>
 
               {/* Status Badge */}
@@ -981,7 +1254,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
               </div>
             </div>
 
-            {/* Calculations Table */}
+            {/* Calculations Table (LIFO - Newest First) */}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-slate-600 uppercase tracking-wider font-semibold border-y border-slate-200">
@@ -998,7 +1271,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
-                  {dailyPayrolls.map((row) => (
+                  {sortedDailyPayrolls.map((row) => (
                     <tr key={row.sessionGroupId} className="hover:bg-slate-50/80">
                       <td className="py-3 px-3 font-bold text-slate-800">{row.employee.callingName}</td>
                       <td className="py-3 px-3">
@@ -1176,36 +1449,45 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
               </div>
             )}
           </div>
-        )}
+          </div>
+          );
+        })()}
 
         {/* Tab: Advances & Petty Cash Management (HR Manager & CEO) */}
         {activeTab === 'cash' && currentRole !== 'SYSTEM_ADMIN' && (() => {
-          const monthAdvances = advances.filter(
-            (a) => (a.workMonth || a.recordedAt.slice(0, 7)) === selectedCashMonth
-          );
+          const monthAdvances = advances
+            .filter((a) => (a.workMonth || a.recordedAt.slice(0, 7)) === selectedCashMonth)
+            .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
           const monthPettyCash = pettyCashRecords
             .filter((p) => (p.workMonth || p.recordedAt.slice(0, 7)) === selectedCashMonth)
             .sort((a, b) => new Date(a.recordedAt).getTime() - new Date(b.recordedAt).getTime());
 
-          const totalMonthAdvances = monthAdvances.reduce((s, a) => s + a.amount, 0);
-          const totalPCReceived = monthPettyCash
-            .filter((p) => p.recordType === 'RECEIVED')
-            .reduce((s, p) => s + p.amount, 0);
-          const totalPCSpent = monthPettyCash
-            .filter((p) => p.recordType === 'SPENT')
-            .reduce((s, p) => s + p.amount, 0);
-          const pcBalance = totalPCReceived - totalPCSpent;
+          const totalMonthAdvances = round2(monthAdvances.reduce((s, a) => s + a.amount, 0));
+          const totalPCReceived = round2(
+            monthPettyCash
+              .filter((p) => p.recordType === 'RECEIVED')
+              .reduce((s, p) => s + p.amount, 0)
+          );
+          const totalPCSpent = round2(
+            monthPettyCash
+              .filter((p) => p.recordType === 'SPENT')
+              .reduce((s, p) => s + p.amount, 0)
+          );
+          const pcBalance = round2(totalPCReceived - totalPCSpent);
 
+          // Calculate running balance chronologically, then reverse for LIFO (newest-first) display
           let runningBal = 0;
-          const pettyCashRows = monthPettyCash.map((r) => {
-            const emp = employees.find((e) => e.id === r.employeeId);
-            runningBal += r.recordType === 'RECEIVED' ? r.amount : -r.amount;
-            return {
-              ...r,
-              resolvedName: r.employeeName || emp?.fullName || r.employeeId,
-              runningBal,
-            };
-          });
+          const pettyCashRows = monthPettyCash
+            .map((r) => {
+              const emp = employees.find((e) => e.id === r.employeeId);
+              runningBal = round2(runningBal + (r.recordType === 'RECEIVED' ? r.amount : -r.amount));
+              return {
+                ...r,
+                resolvedName: r.employeeName || emp?.fullName || r.employeeId,
+                runningBal,
+              };
+            })
+            .reverse();
 
           return (
             <div className="space-y-6">
