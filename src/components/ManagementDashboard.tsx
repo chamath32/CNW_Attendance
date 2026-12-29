@@ -447,11 +447,25 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
     document.body.removeChild(link);
   };
 
+  const isExecTheme = currentRole === 'HR_MANAGER' || currentRole === 'CEO';
+  const headerCardClass = isExecTheme
+    ? 'cnw-glass-header'
+    : 'bg-white border border-slate-200 shadow-sm';
+  const statCardClass = isExecTheme
+    ? 'cnw-glass-stat'
+    : 'bg-white border border-slate-200 shadow-sm';
+  const panelCardClass = isExecTheme
+    ? 'cnw-glass-panel'
+    : 'bg-white border border-slate-200 shadow-sm';
+  const tabBarClass = isExecTheme
+    ? 'cnw-glass-tabs'
+    : 'bg-slate-100 border border-slate-200';
+
   return (
-    <div className="flex-1 bg-slate-50 p-4 md:p-8 overflow-y-auto">
+    <div className={`flex-1 ${isExecTheme ? 'cnw-exec-bg' : 'bg-slate-50'} p-4 md:p-8 overflow-y-auto`}>
       <div className="max-w-6xl mx-auto space-y-6">
         {/* Header Title */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+        <div className={`flex flex-col md:flex-row justify-between items-start md:items-center gap-4 p-6 rounded-2xl ${headerCardClass}`}>
           <div className="flex items-center gap-4">
             {/* Official Logo in crisp white background */}
             <div className="w-14 h-14 rounded-2xl bg-white p-1.5 flex items-center justify-center shadow-md overflow-hidden border border-slate-200 shrink-0">
@@ -476,7 +490,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
 
           <div className="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end">
             {/* Quick tab switcher */}
-            <div className="flex gap-1.5 bg-slate-100 p-1.5 rounded-xl border border-slate-200">
+            <div className={`flex gap-1.5 p-1.5 rounded-xl ${tabBarClass}`}>
               <button
                 onClick={() => setActiveTab('overview')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
@@ -541,7 +555,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
 
         {/* Stats Row */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+          <div className={`p-5 rounded-2xl flex items-center justify-between ${statCardClass}`}>
             <div>
               <p className="text-xs font-semibold text-slate-500">Active Workforce</p>
               <h3 className="text-2xl font-black text-[#02353C] mt-1">{employees.length}</h3>
@@ -552,7 +566,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+          <div className={`p-5 rounded-2xl flex items-center justify-between ${statCardClass}`}>
             <div>
               <p className="text-xs font-semibold text-slate-500">Construction Sites</p>
               <h3 className="text-2xl font-black text-[#02353C] mt-1">{sites.length}</h3>
@@ -565,7 +579,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
 
           {currentRole !== 'SYSTEM_ADMIN' ? (
             <>
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+              <div className={`p-5 rounded-2xl flex items-center justify-between ${statCardClass}`}>
                 <div>
                   <p className="text-xs font-semibold text-slate-500">Total OT Recorded</p>
                   <h3 className="text-2xl font-black text-[#02353C] mt-1">{Number(totalOTHours.toFixed(2))} hrs</h3>
@@ -576,7 +590,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                 </div>
               </div>
 
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+              <div className={`p-5 rounded-2xl flex items-center justify-between ${statCardClass}`}>
                 <div>
                   <p className="text-xs font-semibold text-slate-500">Final Net Payable</p>
                   <h3 className="text-2xl font-black text-emerald-700 mt-1">Rs. {finalNetPayable.toLocaleString()}</h3>
@@ -647,7 +661,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
             <div className="space-y-6">
               {/* CEO ONLY: Currently Working Employees by Site */}
               {currentRole === 'CEO' && (
-                <div className="bg-white rounded-2xl p-6 border border-emerald-200 shadow-sm space-y-4">
+                <div className={`rounded-2xl p-6 space-y-4 ${panelCardClass}`}>
                   <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
                     <div>
                       <div className="flex items-center gap-2">
@@ -745,7 +759,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                 </div>
               )}
 
-              <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+              <div className={`rounded-2xl p-6 space-y-4 ${panelCardClass}`}>
               <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
                 <div>
                   <h3 className="text-lg font-bold text-[#02353C]">Real-Time Attendance Audit Log</h3>
@@ -911,7 +925,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
         {activeTab === 'employees' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Employees */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+            <div className={`p-6 rounded-2xl space-y-4 ${panelCardClass}`}>
               <div className="flex justify-between items-center">
                 <div>
                   <h3 className="text-lg font-bold text-[#02353C]">Workforce Directory</h3>
@@ -1016,7 +1030,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
             </div>
 
             {/* Sites */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+            <div className={`p-6 rounded-2xl space-y-4 ${panelCardClass}`}>
               <div className="flex justify-between items-center">
                 <div>
                   <h3 className="text-lg font-bold text-[#02353C]">Construction Sites</h3>
@@ -1147,7 +1161,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
           return (
           <div className="space-y-6">
           {/* Employee Salary, Working Days, OT & Advance Deduction Summary (HR & CEO) */}
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div className={`p-6 rounded-2xl space-y-4 ${panelCardClass}`}>
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
               <div>
                 <h3 className="text-lg font-bold text-[#02353C]">
@@ -1228,7 +1242,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
             )}
           </div>
 
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-6">
+          <div className={`p-6 rounded-2xl space-y-6 ${panelCardClass}`}>
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
               <div>
                 <h3 className="text-lg font-bold text-[#02353C]">Daily & Monthly Payroll</h3>
@@ -1492,7 +1506,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
           return (
             <div className="space-y-6">
               {/* Top Filter & PDF Download Bar */}
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+              <div className={`p-5 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 ${panelCardClass}`}>
                 <div>
                   <h3 className="text-lg font-bold text-[#02353C] flex items-center gap-2">
                     <Wallet className="w-5 h-5 text-[#2EAF7D]" />
@@ -1521,7 +1535,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
               </div>
 
               {/* Petty Cash Section */}
-              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <div className={`p-6 rounded-2xl space-y-4 ${panelCardClass}`}>
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                   <div>
                     <h4 className="text-base font-bold text-[#02353C]">Company Petty Cash Ledger ({selectedCashMonth})</h4>
@@ -1599,7 +1613,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
               </div>
 
               {/* Salary Advances Section */}
-              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <div className={`p-6 rounded-2xl space-y-4 ${panelCardClass}`}>
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                   <div>
                     <h4 className="text-base font-bold text-[#02353C]">Salary Advances Taken ({selectedCashMonth})</h4>

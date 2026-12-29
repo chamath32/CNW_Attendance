@@ -357,10 +357,15 @@ export function App() {
   }
 
   // For HR Manager, CEO, or System Administrator:
+  const isExecTheme = currentUser.role === 'HR_MANAGER' || currentUser.role === 'CEO';
   return (
     <div className="min-h-screen flex flex-col bg-[#02353C]">
       {/* Top Management Info Bar */}
-      <div className="bg-[#012227] text-white border-b border-white/10 px-4 py-2 flex flex-wrap items-center justify-between text-xs gap-2">
+      <div
+        className={`${
+          isExecTheme ? 'cnw-glass-topbar' : 'bg-[#012227] border-b border-white/10'
+        } text-white px-4 py-2 flex flex-wrap items-center justify-between text-xs gap-2`}
+      >
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-[#3FD0C9]" />
           <span className="font-extrabold text-[#C1F6ED] tracking-wide">CNW WORKFORCE</span>

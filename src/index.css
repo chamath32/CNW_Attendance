@@ -4,6 +4,14 @@
 
 :root {
   --app-height: 100vh;
+  /* CNW Corporate Colour Palette */
+  --cnw-peacock: #006D77;
+  --cnw-deep-peacock: #004B57;
+  --cnw-navy-teal: #003B46;
+  --cnw-aqua: #00A6B5;
+  --cnw-turquoise: #4DD0D1;
+  --cnw-white: #FFFFFF;
+  --cnw-ice: #E8F8FA;
 }
 
 body {
@@ -25,4 +33,114 @@ body {
 /* Touch feedback for mobile */
 .tap-highlight-none {
   -webkit-tap-highlight-color: transparent;
+}
+
+/* ==========================================================================
+   CNW Executive Dashboard Theme (HR Manager & CEO Only)
+   Pure CSS animated gradient + high-contrast white glassmorphism
+   ========================================================================== */
+
+@keyframes cnwGradientDrift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.cnw-exec-bg {
+  background: linear-gradient(
+    130deg,
+    var(--cnw-navy-teal) 0%,
+    var(--cnw-deep-peacock) 22%,
+    var(--cnw-peacock) 46%,
+    var(--cnw-aqua) 72%,
+    var(--cnw-turquoise) 88%,
+    var(--cnw-ice) 100%
+  );
+  background-size: 280% 280%;
+  animation: cnwGradientDrift 20s ease-in-out infinite;
+}
+
+.cnw-glass-topbar {
+  background-color: rgba(0, 59, 70, 0.92);
+  border-bottom: 1px solid rgba(77, 208, 209, 0.28);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.cnw-glass-header {
+  background-color: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 10px 30px -12px rgba(0, 59, 70, 0.25), 0 1px 0 rgba(255, 255, 255, 0.8) inset;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: box-shadow 220ms ease, border-color 220ms ease;
+}
+
+.cnw-glass-stat {
+  background-color: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 8px 24px -10px rgba(0, 59, 70, 0.22);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: transform 200ms ease, box-shadow 200ms ease, background-color 200ms ease;
+}
+
+.cnw-glass-stat:hover {
+  transform: translateY(-2px);
+  background-color: rgba(255, 255, 255, 0.90);
+  box-shadow: 0 14px 28px -10px rgba(0, 59, 70, 0.28);
+}
+
+.cnw-glass-panel {
+  background-color: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 12px 32px -12px rgba(0, 59, 70, 0.24);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: box-shadow 220ms ease, border-color 220ms ease;
+}
+
+.cnw-glass-panel:hover {
+  border-color: rgba(77, 208, 209, 0.65);
+  box-shadow: 0 16px 36px -12px rgba(0, 59, 70, 0.28);
+}
+
+.cnw-glass-tabs {
+  background-color: rgba(232, 248, 250, 0.78);
+  border: 1px solid rgba(0, 166, 181, 0.22);
+}
+
+/* Keep form controls & tables crisp and high-contrast inside glass panels */
+.cnw-exec-bg input,
+.cnw-exec-bg select,
+.cnw-exec-bg textarea {
+  background-color: rgba(255, 255, 255, 0.96);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.cnw-exec-bg table thead {
+  background-color: rgba(232, 248, 250, 0.85);
+}
+
+/* Respect accessibility reduced-motion preference & low-power fallback */
+@media (prefers-reduced-motion: reduce) {
+  .cnw-exec-bg {
+    animation: none;
+    background-size: 100% 100%;
+    background: linear-gradient(135deg, var(--cnw-navy-teal) 0%, var(--cnw-peacock) 55%, var(--cnw-aqua) 100%);
+  }
+  .cnw-glass-stat,
+  .cnw-glass-panel,
+  .cnw-glass-header {
+    transition: none;
+  }
+  .cnw-glass-stat:hover {
+    transform: none;
+  }
 }
