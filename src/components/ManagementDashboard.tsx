@@ -494,7 +494,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
 
           <div className="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end">
             {/* Quick tab switcher */}
-            <div className={`flex gap-1.5 p-1.5 rounded-xl ${tabBarClass}`}>
+            <div className={`flex flex-wrap gap-1.5 p-1.5 rounded-xl ${tabBarClass}`}>
               <button
                 onClick={() => setActiveTab('overview')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
@@ -503,6 +503,16 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
               >
                 Overview
               </button>
+              {isExecTheme && (
+                <button
+                  onClick={() => setActiveTab('audit')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    activeTab === 'audit' ? 'bg-white text-[#02353C] shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Attendance Audit
+                </button>
+              )}
               <button
                 onClick={() => setActiveTab('employees')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
@@ -617,8 +627,46 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
           )}
         </div>
 
-        {/* Tab: Overview / Attendance Stream (with CEO Live Site Workforce & LIFO Attendance Log) */}
-        {activeTab === 'overview' && (() => {
+        {/* Tab: Executive Welcome Home Page (HR Manager & CEO Only) */}
+        {isExecTheme && activeTab === 'overview' && (
+          <div className={`rounded-3xl p-8 md:p-12 text-center space-y-5 mt-4 ${panelCardClass}`}>
+            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#E8F8FA] border border-[#00A6B5]/30 text-[#006D77] text-xs font-bold tracking-wide">
+              <span className="w-2 h-2 rounded-full bg-[#00A6B5]" />
+              <span>
+                {new Date().toLocaleDateString('en-LK', {
+                  timeZone: 'Asia/Colombo',
+                  weekday: 'long',
+                  year: 'numeric',
+                  month: 'long',
+                  day: 'numeric',
+                })}
+              </span>
+            </div>
+
+            <div className="space-y-2 max-w-2xl mx-auto">
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#007F9E]">
+                Welcome Back
+              </p>
+              <h2 className="text-3xl md:text-4xl font-black text-[#003B46] tracking-tight">
+                {currentRole === 'CEO' ? 'Mr. Jayantha Weerathunga' : 'CNW HR Manager'}
+              </h2>
+              <p className="text-sm font-semibold text-[#006D77]">
+                {currentRole === 'CEO'
+                  ? 'Chief Executive Officer • CNW Engineering (Pvt) Ltd'
+                  : 'Human Resources & Workforce Management • CNW Engineering (Pvt) Ltd'}
+              </p>
+            </div>
+
+            <p className="text-xs md:text-sm text-slate-600 max-w-xl mx-auto leading-relaxed">
+              {currentRole === 'CEO'
+                ? 'Monitor live construction site attendance, review monthly payroll approvals, and track company petty cash from one unified executive workspace.'
+                : 'Manage employees, construction sites, real-time attendance audits, monthly payroll calculations, and petty cash records across all CNW sites.'}
+            </p>
+          </div>
+        )}
+
+        {/* Tab: Real-Time Attendance Audit (Dedicated tab for HR & CEO; Overview for System Admin) */}
+        {((isExecTheme && activeTab === 'audit') || (!isExecTheme && activeTab === 'overview')) && (() => {
           const filteredAttendance = [...attendanceEvents]
             .sort((a, b) => new Date(b.effectiveEventTime).getTime() - new Date(a.effectiveEventTime).getTime())
             .filter((evt) => {
