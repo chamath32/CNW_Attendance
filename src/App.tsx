@@ -359,10 +359,10 @@ export function App() {
   // For HR Manager, CEO, or System Administrator:
   const isExecTheme = currentUser.role === 'HR_MANAGER' || currentUser.role === 'CEO';
   return (
-    <div className="min-h-screen flex flex-col bg-[#02353C]">
+    <div className={`min-h-screen flex flex-col ${isExecTheme ? 'bg-white' : 'bg-[#02353C]'}`}>
       {/* Top Management Info Bar */}
       <div
-        className={`${
+        className={`relative z-20 ${
           isExecTheme ? 'cnw-glass-topbar' : 'bg-[#012227] border-b border-white/10'
         } text-white px-4 py-2 flex flex-wrap items-center justify-between text-xs gap-2`}
       >

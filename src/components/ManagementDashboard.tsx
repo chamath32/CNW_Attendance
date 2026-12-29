@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { UserRole, Employee, Site, AttendanceEvent, SalaryAdvance, PettyCashRecord } from '../types';
 import { calculateDailyPayroll, round2 } from '../lib/payroll';
 import { downloadPettyCashPDF } from '../lib/pdf-export';
+import { ArchitecturalBackground } from './ArchitecturalBackground';
 import {
   Users,
   Building2,
@@ -462,8 +463,11 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
     : 'bg-slate-100 border border-slate-200';
 
   return (
-    <div className={`flex-1 ${isExecTheme ? 'cnw-exec-bg' : 'bg-slate-50'} p-4 md:p-8 overflow-y-auto`}>
-      <div className="max-w-6xl mx-auto space-y-6">
+    <div className={`relative flex-1 ${isExecTheme ? 'cnw-exec-bg' : 'bg-slate-50'} p-4 md:p-8 overflow-y-auto overflow-x-hidden`}>
+      {/* Lightweight Pure-White Architectural Motion Background (HR Manager & CEO Only) */}
+      {isExecTheme && <ArchitecturalBackground />}
+
+      <div className="relative z-10 max-w-6xl mx-auto space-y-6">
         {/* Header Title */}
         <div className={`flex flex-col md:flex-row justify-between items-start md:items-center gap-4 p-6 rounded-2xl ${headerCardClass}`}>
           <div className="flex items-center gap-4">
