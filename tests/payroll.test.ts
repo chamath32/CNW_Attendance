@@ -89,4 +89,37 @@ describe('CNW Workforce — Payroll Engine (Owner Policy Verification)', () => {
     expect(result.shortageHours).toBe(0);
     expect(result.netDailyPay).toBe(7100); // 2000 base + 5100 OT
   });
+
+  it('Example 6: Pure Night / OT-Only Shift: 6:20 PM – 8:22 AM Next Day (14.03 OT hrs, Rs. 0 base)', () => {
+    const result = calculateDailyPayroll({
+      ...baseParams,
+      dailyRate: 3000,
+      otRate: 250,
+      startTime: '2026-12-29T18:20:00+05:30',
+      offTime: '2026-12-30T08:22:00+05:30',
+    });
+
+    expect(result.basePay).toBe(0);
+    expect(result.unpaidBreakHours).toBe(0);
+    expect(result.regularHours).toBe(0);
+    expect(result.overtimeHours).toBe(14.03);
+    expect(result.shortageHours).toBe(0);
+    expect(result.netDailyPay).toBe(3507.5); // 14.03 * 250
+  });
+
+  it('Example 7: Early Start + Evening OT: 7:52 AM – 6:01 PM (8:00 AM–5:00 PM base + 1.15 OT hrs)', () => {
+    const result = calculateDailyPayroll({
+      ...baseParams,
+      dailyRate: 3000,
+      otRate: 250,
+      startTime: '2026-12-29T07:52:00+05:30',
+      offTime: '2026-12-29T18:01:00+05:30',
+    });
+
+    expect(result.basePay).toBe(3000);
+    expect(result.regularHours).toBe(8);
+    expect(result.overtimeHours).toBe(1.15);
+    expect(result.shortageHours).toBe(0);
+    expect(result.netDailyPay).toBe(3287.5); // 3000 + (1.15 * 250)
+  });
 });

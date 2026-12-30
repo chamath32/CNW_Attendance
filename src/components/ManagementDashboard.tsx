@@ -1248,7 +1248,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                 return slDate.startsWith(salarySummaryMonth);
               });
 
-              const workingDays = empPayrolls.length;
+              const workingDays = empPayrolls.filter((r) => (r.calc?.basePay ?? 0) > 0).length;
               const totalOT = round2(empPayrolls.reduce((s, r) => s + (r.calc?.overtimeHours || 0), 0));
               const grossSalary = round2(empPayrolls.reduce((s, r) => s + (r.calc?.netDailyPay || 0), 0));
 
@@ -1406,7 +1406,19 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                             <AlertTriangle className="w-3.5 h-3.5" /> Missing OFF
                           </span>
                         ) : (
-                          `${new Date(row.startEvt!.effectiveEventTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} → ${new Date(row.offEvt!.effectiveEventTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                          <div>
+                            <span className="text-[10px] font-bold text-slate-400 block">
+                              {row.calc?.workDate}
+                              {row.calc && row.calc.basePay === 0 && (
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px]">
+                                  OT Shift
+                                </span>
+                              )}
+                            </span>
+                            <span>
+                              {new Date(row.startEvt!.effectiveEventTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} → {new Date(row.offEvt!.effectiveEventTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </div>
                         )}
                       </td>
                       <td className="py-3 px-3">{row.calc ? Number(row.calc.elapsedHours.toFixed(2)) : '-'} h</td>

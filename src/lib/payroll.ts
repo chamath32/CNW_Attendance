@@ -102,9 +102,10 @@ export function determineBreakDeduction(start: Date, off: Date, standardBreakHou
 
 /**
  * Calculate daily working hours and payroll strictly according to CNW rules confirmed by owner:
- * 1. Normal shift: 8:00 AM to 5:00 PM with 12 PM - 1 PM lunch break (8 paid hours).
+ * 1. Normal shift window: 8:00 AM to 5:00 PM (9 hrs incl. 12 PM – 1 PM lunch = 1 full daily payment, no lunch pay deduction).
  * 2. Half-day: Ending before 12 PM or starting after 1 PM has 0 lunch deduction (4 paid hours).
- * 3. All hours worked past 5:00 PM (including continuous overnight shifts) are counted as Overtime at the hourly OT rate.
+ * 3. Every hour worked outside 8:00 AM – 5:00 PM (before 8:00 AM or after 5:00 PM, including overnight) is paid at the OT rate.
+ * 4. Pure night / OT-only shifts (starting after 5:00 PM or before 6:00 AM without a daytime shift) pay strictly OT rate with Rs. 0 base daily pay.
  */
 export function calculateDailyPayroll(params: PayrollParams): DailyPayrollCalculation {
   const {
@@ -137,31 +138,75 @@ export function calculateDailyPayroll(params: PayrollParams): DailyPayrollCalcul
   const elapsedMillis = offMs - startMs;
   const elapsedHours = round2(elapsedMillis / (1000 * 60 * 60));
 
-  // Determine applicable unpaid break deduction
+  // Determine Sri Lanka calendar date of shift start
+  const slOffsetMs = 5.5 * 60 * 60 * 1000;
+  const startSLDateStr = new Date(startMs + slOffsetMs).toISOString().split('T')[0];
+  const startHourSL = getSriLankanDecimalHour(startDate);
+
+  // Normal daytime window on start date: 08:00 AM to 05:00 PM Sri Lanka time
+  const dayStart8AM = new Date(`${startSLDateStr}T08:00:00+05:30`).getTime();
+  const dayEnd5PM = new Date(`${startSLDateStr}T17:00:00+05:30`).getTime();
+
+  // Compute overlap with start date's 8:00 AM – 5:00 PM window
+  const overlapStart = Math.max(startMs, dayStart8AM);
+  const overlapEnd = Math.min(offMs, dayEnd5PM);
+  const normalWindowOverlapHrs = overlapEnd > overlapStart ? (overlapEnd - overlapStart) / (1000 * 60 * 60) : 0;
+
+  // Check if this is a Pure Night / OT-Only shift:
+  // Starts after 5:00 PM (17:00) or before 6:00 AM (06:00) AND has no meaningful daytime shift overlap (< 2 hrs)
+  const nextDayStr = new Date(startMs + slOffsetMs + 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  const nextDay8AM = new Date(`${nextDayStr}T08:00:00+05:30`).getTime();
+  const nextDay5PM = new Date(`${nextDayStr}T17:00:00+05:30`).getTime();
+  const nextOverlapStart = Math.max(startMs, nextDay8AM);
+  const nextOverlapEnd = Math.min(offMs, nextDay5PM);
+  const nextDayOverlapHrs = nextOverlapEnd > nextOverlapStart ? (nextOverlapEnd - nextOverlapStart) / (1000 * 60 * 60) : 0;
+
+  const isPureNightOrOtShift =
+    (startHourSL >= 17.0 || startHourSL < 6.0) &&
+    normalWindowOverlapHrs === 0 &&
+    nextDayOverlapHrs < 2.0;
+
+  if (isPureNightOrOtShift) {
+    const overtimeHours = elapsedHours;
+    const overtimePay = round2(overtimeHours * otRate);
+    return {
+      sessionGroupId,
+      employeeId,
+      workDate,
+      startTime,
+      offTime,
+      elapsedHours,
+      unpaidBreakHours: 0,
+      paidHours: overtimeHours,
+      regularHours: 0,
+      overtimeHours,
+      shortageHours: 0,
+      dailyRateApplied: dailyRate,
+      otRateApplied: otRate,
+      basePay: 0,
+      overtimePay,
+      shortageDeduction: 0,
+      netDailyPay: overtimePay,
+      isMissingOff: false,
+    };
+  }
+
+  // Daytime shift: 8:00 AM – 5:00 PM counts as the normal daily window (1 hr lunch included in 9h span = 8 paid hrs)
   const applicableBreak = determineBreakDeduction(startDate, offDate, unpaidBreakHours);
+  const regularHours = round2(Math.max(0, Math.min(normalWorkHours, normalWindowOverlapHrs - applicableBreak)));
 
-  // Paid hours after deducting applicable break
-  const paidHours = round2(Math.max(0, elapsedHours - applicableBreak));
+  // Every hour outside 8:00 AM – 5:00 PM (early morning before 8 AM OR evening/overnight after 5 PM) is OT
+  const overtimeHours = round2(Math.max(0, elapsedHours - normalWindowOverlapHrs));
+  const paidHours = round2(regularHours + overtimeHours);
 
-  // Overtime: any hours in excess of normal paid work hours (8.0 hours)
-  const overtimeHours = round2(Math.max(0, paidHours - normalWorkHours));
+  // Shortage: regular hours short of the standard 8.0 paid daytime hours
+  const shortageHours = round2(Math.max(0, normalWorkHours - regularHours));
 
-  // Shortage: hours under normal paid work hours (e.g. half-day shortage = 4 hours)
-  const shortageHours = round2(Math.max(0, normalWorkHours - paidHours));
-
-  // Overtime pay (LKR) = overtime_hours * otRate
-  const overtimePay = round2(overtimeHours * otRate);
-
-  // Shortage deduction (LKR) = shortage_hours * otRate
-  const shortageDeduction = round2(shortageHours * otRate);
-
-  // Base daily salary
+  // Financials (LKR)
   const basePay = dailyRate;
-
-  // Daily payable = daily_salary + overtime_pay - shortage_deduction
+  const overtimePay = round2(overtimeHours * otRate);
+  const shortageDeduction = round2(shortageHours * otRate);
   const netDailyPay = round2(basePay + overtimePay - shortageDeduction);
-
-  const regularHours = round2(Math.min(normalWorkHours, paidHours));
 
   return {
     sessionGroupId,
