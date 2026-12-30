@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Employee, Site, AttendanceEvent, EventType, SalaryAdvance, PettyCashRecord, PettyCashType } from '../types';
 import { TimeAdjustmentModal } from './TimeAdjustmentModal';
-import { ToastStack, NotificationBell, AppNotification, formatSLDateTimeShort } from './NotificationCenter';
+import { ToastStack, NotificationBell, AppNotification, formatSLDateTimeShort, sendDeviceNotification } from './NotificationCenter';
 import { validateAttendanceEvent } from '../lib/attendance-validator';
 import { queueOfflineEvent } from '../lib/offline-db';
 import {
@@ -131,6 +131,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     if (recordInInbox) {
       setSessionNotifs((prev) => [notif, ...prev].slice(0, 20));
     }
+    void sendDeviceNotification(title, message, id);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 6500);
@@ -168,6 +169,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       if (!n.read && ageMs >= 0 && ageMs <= ONE_DAY_MS && !poppedMgmtIdsRef.current.has(n.id)) {
         poppedMgmtIdsRef.current.add(n.id);
         setToasts((prev) => [n, ...prev].slice(0, 4));
+        void sendDeviceNotification(n.title, n.message, n.id);
         window.setTimeout(() => {
           setToasts((prev) => prev.filter((t) => t.id !== n.id));
         }, 8000);

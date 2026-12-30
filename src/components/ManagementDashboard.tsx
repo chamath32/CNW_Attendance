@@ -3,7 +3,7 @@ import { UserRole, Employee, Site, AttendanceEvent, SalaryAdvance, PettyCashReco
 import { calculateDailyPayroll, round2, getEffectiveRatesForDate } from '../lib/payroll';
 import { downloadPettyCashPDF } from '../lib/pdf-export';
 import { ArchitecturalBackground } from './ArchitecturalBackground';
-import { ToastStack, NotificationBell, AppNotification } from './NotificationCenter';
+import { ToastStack, NotificationBell, AppNotification, sendDeviceNotification } from './NotificationCenter';
 import {
   Users,
   Building2,
@@ -128,6 +128,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
     };
     setMgmtToasts((prev) => [notif, ...prev].slice(0, 4));
     setMgmtSessionNotifs((prev) => [notif, ...prev].slice(0, 20));
+    void sendDeviceNotification(title, message, id);
     window.setTimeout(() => {
       setMgmtToasts((prev) => prev.filter((t) => t.id !== id));
     }, 6500);
