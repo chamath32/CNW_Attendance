@@ -1,4 +1,44 @@
-import { DailyPayrollCalculation } from '../types';
+import { DailyPayrollCalculation, Employee, RateHistoryRecord } from '../types';
+
+/**
+ * Resolve the effective Daily Rate & OT Rate for an employee on a specific work date (YYYY-MM-DD).
+ * - Matches rate_history entries where effectiveFrom <= workDate <= effectiveTo (or effectiveTo is null = Onward).
+ * - Project-period bounded overrides (effectiveTo set) take priority over open-ended "Onward" rates.
+ * - Falls back safely to employee.currentDailyRate / employee.currentOtRate if no rule matches.
+ */
+export function getEffectiveRatesForDate(
+  employee: Employee,
+  workDateYYYYMMDD: string,
+  rateHistory: RateHistoryRecord[] = []
+): { dailyRate: number; otRate: number } {
+  const matching = rateHistory.filter((r) => {
+    if (r.employeeId !== employee.id) return false;
+    if (workDateYYYYMMDD < r.effectiveFrom) return false;
+    if (r.effectiveTo && workDateYYYYMMDD > r.effectiveTo) return false;
+    return true;
+  });
+
+  if (matching.length === 0) {
+    return {
+      dailyRate: employee.currentDailyRate,
+      otRate: employee.currentOtRate,
+    };
+  }
+
+  // Prefer bounded project-period overrides first, then latest effectiveFrom, then latest createdAt
+  matching.sort((a, b) => {
+    const aBounded = a.effectiveTo ? 1 : 0;
+    const bBounded = b.effectiveTo ? 1 : 0;
+    if (aBounded !== bBounded) return bBounded - aBounded;
+    if (a.effectiveFrom !== b.effectiveFrom) return b.effectiveFrom.localeCompare(a.effectiveFrom);
+    return (b.createdAt || '').localeCompare(a.createdAt || '');
+  });
+
+  return {
+    dailyRate: matching[0].dailyRate,
+    otRate: matching[0].otRate,
+  };
+}
 
 export interface PayrollParams {
   sessionGroupId: string;

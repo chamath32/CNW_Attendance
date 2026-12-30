@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { User, Employee, Site, AttendanceEvent, SalaryAdvance, PettyCashRecord } from './types';
+import { User, Employee, Site, AttendanceEvent, SalaryAdvance, PettyCashRecord, RateHistoryRecord } from './types';
 import { EmployeeDashboard } from './components/EmployeeDashboard';
 import { ManagementDashboard } from './components/ManagementDashboard';
 import { LoginPage } from './components/LoginPage';
@@ -20,10 +20,14 @@ import {
   apiRecordAdvance,
   apiFetchPettyCash,
   apiRecordPettyCash,
+  apiFetchRateHistory,
+  apiAddRateHistory,
+  apiDeleteRateHistory,
   getLocalAttendanceEvents,
   saveLocalAttendanceEvents,
   getLocalAdvances,
   getLocalPettyCash,
+  getLocalRateHistory,
 } from './lib/api';
 import { LogOut, KeyRound } from 'lucide-react';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
@@ -82,6 +86,7 @@ export function App() {
   const [attendanceEvents, setAttendanceEvents] = useState<AttendanceEvent[]>(() => getLocalAttendanceEvents());
   const [advances, setAdvances] = useState<SalaryAdvance[]>(() => getLocalAdvances());
   const [pettyCashRecords, setPettyCashRecords] = useState<PettyCashRecord[]>(() => getLocalPettyCash());
+  const [rateHistory, setRateHistory] = useState<RateHistoryRecord[]>(() => getLocalRateHistory());
 
   // Restore authenticated session and sync attendance, employees, and sites on mount
   useEffect(() => {
@@ -118,9 +123,10 @@ export function App() {
       }
     });
 
-    // Load salary advances and petty cash records from Cloudflare D1 / API
+    // Load salary advances, petty cash, and rate history from Cloudflare D1 / API
     apiFetchAdvances().then((list) => setAdvances(list));
     apiFetchPettyCash().then((list) => setPettyCashRecords(list));
+    apiFetchRateHistory().then((list) => setRateHistory(list));
   }, []);
 
   const handleLogout = () => {
@@ -258,6 +264,30 @@ export function App() {
     await apiRecordPettyCash(record);
   };
 
+  // HR Manager & CEO: Schedule Date-Range / Project-Period Salary & OT Rates
+  const handleAddRateHistory = async (record: RateHistoryRecord) => {
+    setRateHistory((prev) => [record, ...prev]);
+    await apiAddRateHistory(record);
+    // If open-ended "Onward" starting today or earlier, also refresh employee's current displayed rate
+    const todaySL = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0];
+    if (!record.effectiveTo && record.effectiveFrom <= todaySL) {
+      setEmployees((prev) => {
+        const updated = prev.map((e) =>
+          e.id === record.employeeId
+            ? { ...e, currentDailyRate: record.dailyRate, currentOtRate: record.otRate }
+            : e
+        );
+        localStorage.setItem('cnw_employees_list', JSON.stringify(updated));
+        return updated;
+      });
+    }
+  };
+
+  const handleDeleteRateHistory = async (rateId: string) => {
+    setRateHistory((prev) => prev.filter((r) => r.id !== rateId));
+    await apiDeleteRateHistory(rateId);
+  };
+
   // HR Manager: Manually Edit or Delete any Attendance Record
   const handleUpdateAttendanceEvent = async (updatedEvent: AttendanceEvent) => {
     setAttendanceEvents((prev) => prev.map((e) => (e.id === updatedEvent.id ? updatedEvent : e)));
@@ -304,6 +334,7 @@ export function App() {
           });
           apiFetchAdvances().then((list) => setAdvances(list));
           apiFetchPettyCash().then((list) => setPettyCashRecords(list));
+          apiFetchRateHistory().then((list) => setRateHistory(list));
         }}
         onEmployeeSynced={(emp) => handleUpsertLocalEmployee(emp)}
       />
@@ -404,6 +435,9 @@ export function App() {
           attendanceEvents={attendanceEvents}
           advances={advances}
           pettyCashRecords={pettyCashRecords}
+          rateHistory={rateHistory}
+          onAddRateHistory={handleAddRateHistory}
+          onDeleteRateHistory={handleDeleteRateHistory}
           onAddEmployee={handleAddEmployee}
           onUpdateEmployee={handleUpdateEmployee}
           onDeleteEmployee={handleDeleteEmployee}

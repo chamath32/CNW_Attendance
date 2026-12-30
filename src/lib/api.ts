@@ -1,8 +1,9 @@
-import { AttendanceEvent, Site, Employee, User, SalaryAdvance, PettyCashRecord } from '../types';
+import { AttendanceEvent, Site, Employee, User, SalaryAdvance, PettyCashRecord, RateHistoryRecord } from '../types';
 
 const STORAGE_KEY_EVENTS = 'cnw_attendance_events';
 const STORAGE_KEY_ADVANCES = 'cnw_salary_advances';
 const STORAGE_KEY_PETTY_CASH = 'cnw_petty_cash_records';
+const STORAGE_KEY_RATE_HISTORY = 'cnw_rate_history';
 const STORAGE_KEY_GSHEET_WEBHOOK = 'cnw_google_sheet_webhook';
 export const DEFAULT_GSHEET_WEBHOOK = 'https://script.google.com/macros/s/AKfycbwIRPDJSyqDH3vHOMgi-EvwxhG54bOuteKmPWFUvKuZ-vs0m_OPES-wT2xkaSVKlWLNhg/exec';
 
@@ -656,6 +657,79 @@ export async function apiRecordPettyCash(record: PettyCashRecord): Promise<boole
   } catch {}
 
   syncPettyCashToGoogleSheet(record);
+  return true;
+}
+
+// ============================================================================
+// SALARY & OT RATE HISTORY (Date-Range / Project-Period Rate Schedules)
+// ============================================================================
+
+export function mapToRateHistory(row: any): RateHistoryRecord {
+  return {
+    id: row.id,
+    employeeId: row.employeeId || row.employee_id,
+    dailyRate: Number(row.dailyRate ?? row.daily_rate ?? 2000),
+    otRate: Number(row.otRate ?? row.ot_rate ?? 300),
+    effectiveFrom: row.effectiveFrom || row.effective_from,
+    effectiveTo: row.effectiveTo ?? row.effective_to ?? null,
+    changedByUserId: row.changedByUserId || row.changed_by_user_id || undefined,
+    reason: row.reason || undefined,
+    createdAt: row.createdAt || row.created_at || new Date().toISOString(),
+  };
+}
+
+export function getLocalRateHistory(): RateHistoryRecord[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_RATE_HISTORY);
+    if (!raw) return [];
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list.map(mapToRateHistory) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalRateHistory(records: RateHistoryRecord[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_RATE_HISTORY, JSON.stringify(records));
+  } catch {}
+}
+
+export async function apiFetchRateHistory(): Promise<RateHistoryRecord[]> {
+  try {
+    const res = await fetch('/api/rate-history', { method: 'GET' });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        const list = data.map(mapToRateHistory);
+        saveLocalRateHistory(list);
+        return list;
+      }
+    }
+  } catch {}
+  return getLocalRateHistory();
+}
+
+export async function apiAddRateHistory(record: RateHistoryRecord): Promise<boolean> {
+  const current = getLocalRateHistory();
+  const updated = [record, ...current.filter((r) => r.id !== record.id)];
+  saveLocalRateHistory(updated);
+  try {
+    await fetch('/api/rate-history', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(record),
+    });
+  } catch {}
+  return true;
+}
+
+export async function apiDeleteRateHistory(rateId: string): Promise<boolean> {
+  const current = getLocalRateHistory();
+  saveLocalRateHistory(current.filter((r) => r.id !== rateId));
+  try {
+    await fetch(`/api/rate-history/${encodeURIComponent(rateId)}`, { method: 'DELETE' });
+  } catch {}
   return true;
 }
 

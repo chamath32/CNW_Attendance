@@ -715,6 +715,70 @@ export default {
         );
       }
 
+      // 12. Salary & OT Rate History API (Date-Range / Project-Period Rates)
+      if (path === '/api/rate-history' && request.method === 'GET') {
+        const { results } = await env.DB.prepare(
+          `SELECT id, employee_id as employeeId, daily_rate as dailyRate, ot_rate as otRate,
+                  effective_from as effectiveFrom, effective_to as effectiveTo,
+                  changed_by_user_id as changedByUserId, reason, created_at as createdAt
+           FROM rate_history
+           ORDER BY effective_from DESC, created_at DESC`
+        ).all();
+        return new Response(JSON.stringify(results), { headers: corsHeaders });
+      }
+
+      if (path === '/api/rate-history' && request.method === 'POST') {
+        const body: any = await request.json();
+        const serverTime = new Date().toISOString();
+        const dailyRate = Number(body.dailyRate);
+        const otRate = Number(body.otRate);
+
+        if (!body.employeeId || !body.effectiveFrom || isNaN(dailyRate) || isNaN(otRate)) {
+          return new Response(
+            JSON.stringify({ error: 'employeeId, effectiveFrom, dailyRate, and otRate are required.' }),
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        const id = body.id || `rate-${Date.now()}`;
+        const effectiveTo = body.effectiveTo || null;
+
+        await env.DB.prepare(
+          `INSERT INTO rate_history (
+            id, employee_id, daily_rate, ot_rate, effective_from, effective_to, changed_by_user_id, reason, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          id,
+          body.employeeId,
+          dailyRate,
+          otRate,
+          body.effectiveFrom,
+          effectiveTo,
+          body.changedByUserId || 'usr-hr-001',
+          body.reason || null,
+          serverTime
+        ).run();
+
+        // If this is an open-ended "Onward" rate starting today or earlier, keep employees.current_* in sync
+        const todaySL = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0];
+        if (!effectiveTo && body.effectiveFrom <= todaySL) {
+          await env.DB.prepare(
+            'UPDATE employees SET current_daily_rate = ?, current_ot_rate = ?, updated_at = ? WHERE id = ?'
+          ).bind(dailyRate, otRate, serverTime, body.employeeId).run();
+        }
+
+        return new Response(
+          JSON.stringify({ success: true, id }),
+          { status: 201, headers: corsHeaders }
+        );
+      }
+
+      if (path.startsWith('/api/rate-history/') && request.method === 'DELETE') {
+        const rateId = path.replace('/api/rate-history/', '');
+        await env.DB.prepare('DELETE FROM rate_history WHERE id = ?').bind(rateId).run();
+        return new Response(JSON.stringify({ success: true, deletedId: rateId }), { headers: corsHeaders });
+      }
+
       // Fallback to static assets if non-API route was caught here
       if (env.ASSETS) {
         return await env.ASSETS.fetch(request);

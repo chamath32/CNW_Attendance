@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { UserRole, Employee, Site, AttendanceEvent, SalaryAdvance, PettyCashRecord } from '../types';
-import { calculateDailyPayroll, round2 } from '../lib/payroll';
+import { UserRole, Employee, Site, AttendanceEvent, SalaryAdvance, PettyCashRecord, RateHistoryRecord } from '../types';
+import { calculateDailyPayroll, round2, getEffectiveRatesForDate } from '../lib/payroll';
 import { downloadPettyCashPDF } from '../lib/pdf-export';
 import { ArchitecturalBackground } from './ArchitecturalBackground';
 import {
@@ -21,6 +21,7 @@ import {
   KeyRound,
   Wallet,
   FileText,
+  Calendar,
 } from 'lucide-react';
 
 interface ManagementDashboardProps {
@@ -30,6 +31,9 @@ interface ManagementDashboardProps {
   attendanceEvents: AttendanceEvent[];
   advances: SalaryAdvance[];
   pettyCashRecords: PettyCashRecord[];
+  rateHistory?: RateHistoryRecord[];
+  onAddRateHistory?: (record: RateHistoryRecord) => Promise<void>;
+  onDeleteRateHistory?: (rateId: string) => Promise<void>;
   onAddEmployee?: (emp: Employee, password: string) => Promise<{ success: boolean; error?: string }>;
   onUpdateEmployee?: (emp: Employee, previousFullName?: string, newPassword?: string) => Promise<{ success: boolean; error?: string }>;
   onDeleteEmployee?: (empId: string) => void;
@@ -50,6 +54,9 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
   attendanceEvents,
   advances,
   pettyCashRecords,
+  rateHistory = [],
+  onAddRateHistory,
+  onDeleteRateHistory,
   onAddEmployee,
   onUpdateEmployee,
   onDeleteEmployee,
@@ -77,6 +84,28 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
     const now = new Date();
     return `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}`;
   });
+
+  // HR & CEO Date-Range / Project-Period Rate Schedule Modal State
+  const [rateModalEmp, setRateModalEmp] = useState<Employee | null>(null);
+  const [rateForm, setRateForm] = useState({
+    dailyRate: 2000,
+    otRate: 300,
+    startMode: 'month' as 'month' | 'date',
+    startMonth: `${new Date().getFullYear()}-${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+    startDate: new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0],
+    stopMode: 'onward' as 'onward' | 'month' | 'date',
+    stopMonth: `${new Date().getFullYear()}-${(new Date().getMonth() + 1).toString().padStart(2, '0')}`,
+    stopDate: new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0],
+    reason: '',
+  });
+  const [rateSaving, setRateSaving] = useState<boolean>(false);
+  const [rateError, setRateError] = useState<string | null>(null);
+
+  const getLastDayOfMonth = (yyyyMm: string): string => {
+    const [y, m] = yyyyMm.split('-').map(Number);
+    const lastDay = new Date(y, m, 0).getDate();
+    return `${yyyyMm}-${lastDay.toString().padStart(2, '0')}`;
+  };
 
   // HR Attendance Search, Filter, Edit & Manual Add State
   const [attSearchQuery, setAttSearchQuery] = useState<string>('');
@@ -170,14 +199,16 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
     }
 
     try {
+      const slWorkDate = toSLDateAndTime(startEvt.effectiveEventTime).date;
+      const effectiveRates = getEffectiveRatesForDate(emp, slWorkDate, rateHistory);
       const calc = calculateDailyPayroll({
         sessionGroupId: groupId,
         employeeId: emp.id,
-        workDate: startEvt.effectiveEventTime.split('T')[0],
+        workDate: slWorkDate,
         startTime: startEvt.effectiveEventTime,
         offTime: offEvt.effectiveEventTime,
-        dailyRate: emp.currentDailyRate,
-        otRate: emp.currentOtRate,
+        dailyRate: effectiveRates.dailyRate,
+        otRate: effectiveRates.otRate,
         unpaidBreakHours: 1.0,
       });
       return {
@@ -375,14 +406,16 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
       let calc: any = null;
       if (offEvt) {
         try {
+          const slWorkDate = toSLDateAndTime(startEvt.effectiveEventTime).date;
+          const effRates = getEffectiveRatesForDate(emp, slWorkDate, rateHistory);
           calc = calculateDailyPayroll({
             sessionGroupId: groupId,
             employeeId: emp.id,
-            workDate: dateStr,
+            workDate: slWorkDate,
             startTime: startEvt.effectiveEventTime,
             offTime: offEvt.effectiveEventTime,
-            dailyRate: emp.currentDailyRate,
-            otRate: emp.currentOtRate,
+            dailyRate: effRates.dailyRate,
+            otRate: effRates.otRate,
             unpaidBreakHours: 1.0,
           });
           totPaid += calc.paidHours;
@@ -1034,6 +1067,33 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                           <p className="text-xs font-bold text-emerald-700">Rs. {(emp.currentDailyRate ?? 2000).toLocaleString()} / day</p>
                           <p className="text-[11px] text-slate-500">OT: Rs. {emp.currentOtRate ?? 300}/hr</p>
                         </div>
+                      )}
+
+                      {(currentRole === 'HR_MANAGER' || currentRole === 'CEO') && onAddRateHistory && (
+                        <button
+                          onClick={() => {
+                            const todaySL = toSLDateAndTime(new Date().toISOString()).date;
+                            const curMonth = todaySL.slice(0, 7);
+                            setRateError(null);
+                            setRateForm({
+                              dailyRate: emp.currentDailyRate ?? 2000,
+                              otRate: emp.currentOtRate ?? 300,
+                              startMode: 'month',
+                              startMonth: curMonth,
+                              startDate: todaySL,
+                              stopMode: 'onward',
+                              stopMonth: curMonth,
+                              stopDate: todaySL,
+                              reason: '',
+                            });
+                            setRateModalEmp(emp);
+                          }}
+                          className="px-2.5 py-1.5 bg-[#E8F8FA] hover:bg-[#00A6B5]/20 text-[#006D77] border border-[#00A6B5]/30 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors"
+                          title="Schedule Salary / OT Rate by Date Range or Month"
+                        >
+                          <Calendar className="w-3.5 h-3.5" />
+                          <span>Rate Period</span>
+                        </button>
                       )}
 
                       {currentRole === 'HR_MANAGER' && (
@@ -2190,6 +2250,265 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                 className="py-2.5 rounded-xl font-bold text-white bg-[#02353C] hover:bg-[#03444d] text-xs"
               >
                 Save Record
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* HR Manager & CEO: Schedule Salary / OT Rate by Month or Date Range */}
+      {rateModalEmp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto">
+          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl p-6 border border-slate-200 space-y-4 my-auto">
+            <div>
+              <h3 className="text-lg font-bold text-[#003B46] flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-[#006D77]" />
+                <span>Salary &amp; OT Rate Schedule — {rateModalEmp.fullName}</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Set a new Daily Salary or OT Rate for a specific project period (month/date range) or permanently onward. Past months outside this period stay protected.
+              </p>
+            </div>
+
+            {rateError && (
+              <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700">
+                {rateError}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              {/* New Daily & OT Rates */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Daily Salary (LKR)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={rateForm.dailyRate}
+                    onChange={(e) => setRateForm({ ...rateForm, dailyRate: Number(e.target.value) })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-emerald-700"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">OT Rate / Hr (LKR)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={rateForm.otRate}
+                    onChange={(e) => setRateForm({ ...rateForm, otRate: Number(e.target.value) })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-emerald-700"
+                  />
+                </div>
+              </div>
+
+              {/* START Period (Month or Exact Date) */}
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-[#003B46]">Start (Effective From)</label>
+                  <div className="flex gap-1 bg-white p-0.5 rounded-lg border border-slate-200 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setRateForm({ ...rateForm, startMode: 'month' })}
+                      className={`px-2 py-0.5 rounded-md ${
+                        rateForm.startMode === 'month' ? 'bg-[#006D77] text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Month
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRateForm({ ...rateForm, startMode: 'date' })}
+                      className={`px-2 py-0.5 rounded-md ${
+                        rateForm.startMode === 'date' ? 'bg-[#006D77] text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Exact Date
+                    </button>
+                  </div>
+                </div>
+                {rateForm.startMode === 'month' ? (
+                  <input
+                    type="month"
+                    value={rateForm.startMonth}
+                    onChange={(e) => setRateForm({ ...rateForm, startMonth: e.target.value })}
+                    className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800"
+                  />
+                ) : (
+                  <input
+                    type="date"
+                    value={rateForm.startDate}
+                    onChange={(e) => setRateForm({ ...rateForm, startDate: e.target.value })}
+                    className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800"
+                  />
+                )}
+              </div>
+
+              {/* STOP Period (Default: Onward, or Month / Exact Date) */}
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between flex-wrap gap-1">
+                  <label className="text-xs font-bold text-[#003B46]">Stop (Effective Until)</label>
+                  <div className="flex gap-1 bg-white p-0.5 rounded-lg border border-slate-200 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setRateForm({ ...rateForm, stopMode: 'onward' })}
+                      className={`px-2 py-0.5 rounded-md ${
+                        rateForm.stopMode === 'onward' ? 'bg-[#006D77] text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Onward (Default)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRateForm({ ...rateForm, stopMode: 'month' })}
+                      className={`px-2 py-0.5 rounded-md ${
+                        rateForm.stopMode === 'month' ? 'bg-[#006D77] text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Month
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRateForm({ ...rateForm, stopMode: 'date' })}
+                      className={`px-2 py-0.5 rounded-md ${
+                        rateForm.stopMode === 'date' ? 'bg-[#006D77] text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Exact Date
+                    </button>
+                  </div>
+                </div>
+                {rateForm.stopMode === 'onward' && (
+                  <p className="text-[11px] text-emerald-700 font-semibold">
+                    Applies continuously from the Start date onward (no end date).
+                  </p>
+                )}
+                {rateForm.stopMode === 'month' && (
+                  <input
+                    type="month"
+                    value={rateForm.stopMonth}
+                    onChange={(e) => setRateForm({ ...rateForm, stopMonth: e.target.value })}
+                    className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800"
+                  />
+                )}
+                {rateForm.stopMode === 'date' && (
+                  <input
+                    type="date"
+                    value={rateForm.stopDate}
+                    onChange={(e) => setRateForm({ ...rateForm, stopDate: e.target.value })}
+                    className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800"
+                  />
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Project / Reason <span className="text-slate-400 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={rateForm.reason}
+                  onChange={(e) => setRateForm({ ...rateForm, reason: e.target.value })}
+                  placeholder="e.g. Katugasthota Site high-weight project period"
+                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs"
+                />
+              </div>
+
+              {/* Existing Rate History for this Employee */}
+              {(() => {
+                const empRates = rateHistory.filter((r) => r.employeeId === rateModalEmp.id);
+                if (empRates.length === 0) return null;
+                return (
+                  <div className="pt-2 border-t border-slate-200 space-y-1.5">
+                    <p className="text-[11px] font-bold uppercase text-slate-500">
+                      Active &amp; Scheduled Rate Periods ({empRates.length})
+                    </p>
+                    <div className="max-h-36 overflow-y-auto space-y-1.5">
+                      {empRates.map((r) => (
+                        <div
+                          key={r.id}
+                          className="p-2 bg-slate-50 rounded-lg border border-slate-200 flex items-center justify-between text-[11px]"
+                        >
+                          <div>
+                            <span className="font-bold text-[#003B46]">
+                              Rs. {r.dailyRate.toLocaleString()}/day &bull; OT Rs. {r.otRate}/hr
+                            </span>
+                            <p className="text-slate-500">
+                              {r.effectiveFrom} &rarr;{' '}
+                              <span className="font-semibold text-[#006D77]">{r.effectiveTo || 'Onward'}</span>
+                              {r.reason && ` • ${r.reason}`}
+                            </p>
+                          </div>
+                          {onDeleteRateHistory && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteRateHistory(r.id)}
+                              className="p-1 text-rose-500 hover:bg-rose-50 rounded"
+                              title="Remove rate period"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRateModalEmp(null)}
+                className="py-2.5 rounded-xl border border-slate-300 font-semibold text-slate-700 bg-slate-100 text-xs"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={rateSaving}
+                onClick={async () => {
+                  setRateError(null);
+                  const effectiveFrom =
+                    rateForm.startMode === 'month' ? `${rateForm.startMonth}-01` : rateForm.startDate;
+                  const effectiveTo =
+                    rateForm.stopMode === 'onward'
+                      ? null
+                      : rateForm.stopMode === 'month'
+                      ? getLastDayOfMonth(rateForm.stopMonth)
+                      : rateForm.stopDate;
+
+                  if (!effectiveFrom) {
+                    setRateError('Please select a valid Start month or date.');
+                    return;
+                  }
+                  if (effectiveTo && effectiveTo < effectiveFrom) {
+                    setRateError('Stop date cannot be earlier than Start date.');
+                    return;
+                  }
+                  if (!onAddRateHistory) return;
+
+                  setRateSaving(true);
+                  try {
+                    await onAddRateHistory({
+                      id: `rate-${rateModalEmp.id}-${Date.now()}`,
+                      employeeId: rateModalEmp.id,
+                      dailyRate: Number(rateForm.dailyRate),
+                      otRate: Number(rateForm.otRate),
+                      effectiveFrom,
+                      effectiveTo,
+                      changedByUserId: currentRole === 'CEO' ? 'usr-ceo-001' : 'usr-hr-001',
+                      reason: rateForm.reason.trim() || undefined,
+                      createdAt: new Date().toISOString(),
+                    });
+                    setRateModalEmp(null);
+                  } finally {
+                    setRateSaving(false);
+                  }
+                }}
+                className="py-2.5 rounded-xl font-bold text-white bg-[#006D77] hover:bg-[#004B57] text-xs disabled:opacity-60"
+              >
+                {rateSaving ? 'Saving...' : 'Save Rate Schedule'}
               </button>
             </div>
           </div>

@@ -117,3 +117,15 @@ export interface PettyCashRecord {
   createdUserId: string;
   createdAt: string;
 }
+
+export interface RateHistoryRecord {
+  id: string;
+  employeeId: string;
+  dailyRate: number;
+  otRate: number;
+  effectiveFrom: string;       // YYYY-MM-DD
+  effectiveTo?: string | null; // YYYY-MM-DD or null ("Onward")
+  changedByUserId?: string;
+  reason?: string;
+  createdAt?: string;
+}
