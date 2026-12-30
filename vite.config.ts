@@ -8,7 +8,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon-192.jpg', 'icon-512.jpg', 'cnw-logo.jpg'],
+      includeAssets: ['icon-192.jpg', 'icon-512.jpg', 'cnw-logo.jpg', 'notification-icon.png', 'notification-badge.png'],
       manifest: {
         name: 'CNW Workforce Management',
         short_name: 'CNW Workforce',

@@ -37,8 +37,8 @@ export async function sendDeviceNotification(
 
   const options: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
     body: message,
-    icon: '/icon-192.jpg',
-    badge: '/icon-192.jpg',
+    icon: '/notification-icon.png',
+    badge: '/notification-badge.png',
     tag: tag || `cnw-${Date.now()}`,
     renotify: true,
     vibrate: [150, 80, 150],
