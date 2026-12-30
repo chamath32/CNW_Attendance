@@ -3,6 +3,7 @@ import { UserRole, Employee, Site, AttendanceEvent, SalaryAdvance, PettyCashReco
 import { calculateDailyPayroll, round2, getEffectiveRatesForDate } from '../lib/payroll';
 import { downloadPettyCashPDF } from '../lib/pdf-export';
 import { ArchitecturalBackground } from './ArchitecturalBackground';
+import { ToastStack, NotificationBell, AppNotification } from './NotificationCenter';
 import {
   Users,
   Building2,
@@ -43,6 +44,7 @@ interface ManagementDashboardProps {
   onAddAttendanceEvent?: (event: AttendanceEvent) => Promise<void>;
   onUpdateAttendanceEvent?: (event: AttendanceEvent) => Promise<void>;
   onDeleteAttendanceEvent?: (eventId: string) => Promise<void>;
+  onAddAdvance?: (advance: SalaryAdvance) => Promise<void>;
   onChangePassword?: () => void;
   onLogout?: () => void;
 }
@@ -66,6 +68,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
   onAddAttendanceEvent,
   onUpdateAttendanceEvent,
   onDeleteAttendanceEvent,
+  onAddAdvance,
   onChangePassword,
   onLogout,
 }) => {
@@ -84,6 +87,126 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
     const now = new Date();
     return `${now.getFullYear()}-${(now.getMonth() + 1).toString().padStart(2, '0')}`;
   });
+
+  // HR & CEO Record Advance / Early Salary Payment Modal State
+  const [advModalEmp, setAdvModalEmp] = useState<Employee | null>(null);
+  const [mgmtAdvAmount, setMgmtAdvAmount] = useState<string>('');
+  const [mgmtAdvDesc, setMgmtAdvDesc] = useState<string>('');
+  const [mgmtAdvSaving, setMgmtAdvSaving] = useState<boolean>(false);
+  const [mgmtAdvError, setMgmtAdvError] = useState<string | null>(null);
+
+  // Activity Notification System (Toasts + Notification Bell Inbox for HR/CEO)
+  const [mgmtToasts, setMgmtToasts] = useState<AppNotification[]>([]);
+  const [mgmtSessionNotifs, setMgmtSessionNotifs] = useState<AppNotification[]>([]);
+  const mgmtSeenKey = `cnw_mgmt_seen_notifs_${currentRole}`;
+  const [mgmtSeenIds, setMgmtSeenIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(mgmtSeenKey);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const dismissMgmtToast = (id: string) => {
+    setMgmtToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const pushMgmtNotification = (
+    title: string,
+    message: string,
+    type: 'success' | 'warning' | 'info' = 'success'
+  ) => {
+    const id = `mgmt-notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const notif: AppNotification = {
+      id,
+      title,
+      message,
+      type,
+      timestamp: new Date().toISOString(),
+      read: true,
+    };
+    setMgmtToasts((prev) => [notif, ...prev].slice(0, 4));
+    setMgmtSessionNotifs((prev) => [notif, ...prev].slice(0, 20));
+    window.setTimeout(() => {
+      setMgmtToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 6500);
+  };
+
+  const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+  const formatSLDateTime = (iso: string) => {
+    const sl = new Date(new Date(iso).getTime() + 5.5 * 60 * 60 * 1000);
+    const dd = sl.getUTCDate().toString().padStart(2, '0');
+    const mm = (sl.getUTCMonth() + 1).toString().padStart(2, '0');
+    const yy = sl.getUTCFullYear().toString().slice(-2);
+    const hh = sl.getUTCHours().toString().padStart(2, '0');
+    const mi = sl.getUTCMinutes().toString().padStart(2, '0');
+    return { dateStr: `${dd}/${mm}/${yy}`, timeStr: `${hh}:${mi}` };
+  };
+  const getRecent24hAdvances = (employeeId: string) => {
+    const nowMs = Date.now();
+    return advances
+      .filter((a) => {
+        if (a.employeeId !== employeeId) return false;
+        const ts = new Date(a.recordedAt || a.createdAt || 0).getTime();
+        return !Number.isNaN(ts) && nowMs - ts <= ONE_DAY_MS;
+      })
+      .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
+  };
+
+  // Recent 24h activity feed for Management Notification Bell (Advances + Petty Cash)
+  const recentActivityNotifs: AppNotification[] = (() => {
+    const nowMs = Date.now();
+    const items: AppNotification[] = [];
+    advances.forEach((a) => {
+      const ts = new Date(a.recordedAt || a.createdAt || 0).getTime();
+      if (Number.isNaN(ts) || nowMs - ts > ONE_DAY_MS) return;
+      const { dateStr, timeStr } = formatSLDateTime(a.recordedAt);
+      const actor =
+        a.createdUserId === 'usr-hr-001'
+          ? 'HR Manager'
+          : a.createdUserId === 'usr-ceo-001'
+          ? 'CEO'
+          : a.employeeName;
+      const id = `act-adv-${a.id}`;
+      items.push({
+        id,
+        title: `Salary Advance — ${a.employeeName}`,
+        message: `${actor} recorded Rs. ${a.amount.toLocaleString()} advance on ${dateStr} at ${timeStr}.`,
+        type: 'warning',
+        timestamp: a.recordedAt,
+        read: mgmtSeenIds.includes(id),
+      });
+    });
+    pettyCashRecords.forEach((p) => {
+      const ts = new Date(p.recordedAt || p.createdAt || 0).getTime();
+      if (Number.isNaN(ts) || nowMs - ts > ONE_DAY_MS) return;
+      const { dateStr, timeStr } = formatSLDateTime(p.recordedAt);
+      const id = `act-pc-${p.id}`;
+      items.push({
+        id,
+        title: `Petty Cash (${p.recordType}) — ${p.employeeName}`,
+        message: `${p.employeeName} recorded ${p.recordType.toLowerCase()} Rs. ${p.amount.toLocaleString()} (${p.description}) on ${dateStr} at ${timeStr}.`,
+        type: 'info',
+        timestamp: p.recordedAt,
+        read: mgmtSeenIds.includes(id),
+      });
+    });
+    return [...mgmtSessionNotifs, ...items].sort(
+      (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+    );
+  })();
+
+  const mgmtUnreadCount = recentActivityNotifs.filter((n) => !n.read).length;
+  const handleMarkAllMgmtRead = () => {
+    const allIds = Array.from(new Set([...mgmtSeenIds, ...recentActivityNotifs.map((n) => n.id)]));
+    setMgmtSeenIds(allIds);
+    try {
+      localStorage.setItem(mgmtSeenKey, JSON.stringify(allIds));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // HR & CEO Date-Range / Project-Period Rate Schedule Modal State
   const [rateModalEmp, setRateModalEmp] = useState<Employee | null>(null);
@@ -497,6 +620,7 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
 
   return (
     <div className={`relative flex-1 ${isExecTheme ? 'cnw-exec-bg' : 'bg-slate-50'} p-4 md:p-8 overflow-y-auto overflow-x-hidden`}>
+      <ToastStack toasts={mgmtToasts} onDismiss={dismissMgmtToast} />
       {/* Lightweight Pure-White Architectural Motion Background (HR Manager & CEO Only) */}
       {isExecTheme && <ArchitecturalBackground />}
 
@@ -576,6 +700,13 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                 </>
               )}
             </div>
+
+            <NotificationBell
+              notifications={recentActivityNotifs}
+              unreadCount={mgmtUnreadCount}
+              onMarkAllRead={handleMarkAllMgmtRead}
+              buttonClassName="p-2 rounded-xl bg-slate-100 hover:bg-[#02353C]/10 text-slate-700 hover:text-[#02353C] border border-slate-200 transition-colors"
+            />
 
             {onChangePassword && (
               <button
@@ -1322,10 +1453,15 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                       <th className="py-3 px-3 text-right">Gross Salary (LKR)</th>
                       <th className="py-3 px-3 text-right">Total Advances (LKR)</th>
                       <th className="py-3 px-3 text-right">Net Payable (LKR)</th>
+                      {(currentRole === 'HR_MANAGER' || currentRole === 'CEO') && onAddAdvance && (
+                        <th className="py-3 px-3 text-right">Action</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
-                    {empSalarySummaries.map((item) => (
+                    {empSalarySummaries.map((item) => {
+                      const recent24h = getRecent24hAdvances(item.employee.id);
+                      return (
                       <tr key={item.employee.id} className="hover:bg-slate-50/80">
                         <td className="py-3 px-3">
                           <p className="font-bold text-slate-800">{item.employee.fullName}</p>
@@ -1346,8 +1482,33 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                         <td className="py-3 px-3 text-right font-black text-emerald-700 text-sm">
                           Rs. {item.netToPay.toLocaleString()}
                         </td>
+                        {(currentRole === 'HR_MANAGER' || currentRole === 'CEO') && onAddAdvance && (
+                          <td className="py-3 px-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdvModalEmp(item.employee);
+                                setMgmtAdvAmount('');
+                                setMgmtAdvDesc('');
+                                setMgmtAdvError(null);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition-colors"
+                              title="Record advance or early salary payment for this employee"
+                            >
+                              <Plus className="w-3 h-3" />
+                              Advance
+                              {recent24h.length > 0 && (
+                                <span
+                                  className="ml-0.5 w-2 h-2 rounded-full bg-amber-500"
+                                  title="Advance recorded in the last 24 hours"
+                                />
+                              )}
+                            </button>
+                          </td>
+                        )}
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2513,6 +2674,11 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                       reason: rateForm.reason.trim() || undefined,
                       createdAt: new Date().toISOString(),
                     });
+                    pushMgmtNotification(
+                      'Rate Schedule Saved',
+                      `Updated ${rateModalEmp.fullName}'s rate to Rs. ${Number(rateForm.dailyRate).toLocaleString()}/day & Rs. ${Number(rateForm.otRate).toLocaleString()}/hr OT (${effectiveFrom} → ${effectiveTo || 'Onward'}).`,
+                      'success'
+                    );
                     setRateModalEmp(null);
                   } finally {
                     setRateSaving(false);
@@ -2521,6 +2687,161 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
                 className="py-2.5 rounded-xl font-bold text-white bg-[#006D77] hover:bg-[#004B57] text-xs disabled:opacity-60"
               >
                 {rateSaving ? 'Saving...' : 'Save Rate Schedule'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* HR Manager & CEO Record Advance / Early Salary Payment Modal */}
+      {advModalEmp && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-[#02353C]">
+                  Record Advance / Early Salary Payment
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {advModalEmp.fullName} ({advModalEmp.employeeCode}) &bull; Deducted from monthly net payable
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdvModalEmp(null)}
+                className="text-slate-400 hover:text-slate-600 text-sm font-bold px-2 py-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* 24-Hour Non-Blocking Duplicate Warning Banner */}
+            {(() => {
+              const recent24h = getRecent24hAdvances(advModalEmp.id);
+              if (recent24h.length === 0) return null;
+              return (
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-amber-800 font-bold text-xs">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                    <span>Recent Advance Recorded (Last 24 Hours)</span>
+                  </div>
+                  <div className="space-y-1">
+                    {recent24h.map((adv) => {
+                      const { dateStr, timeStr } = formatSLDateTime(adv.recordedAt);
+                      const recorder =
+                        adv.createdUserId === 'usr-hr-001'
+                          ? 'HR Manager'
+                          : adv.createdUserId === 'usr-ceo-001'
+                          ? 'CEO'
+                          : `${adv.employeeName || advModalEmp.fullName} (Employee)`;
+                      return (
+                        <p key={adv.id} className="text-[11px] text-amber-900 leading-snug">
+                          <strong>{recorder}</strong> already updated an advance payment of{' '}
+                          <strong>Rs. {adv.amount.toLocaleString()}</strong> for{' '}
+                          <strong>{dateStr}</strong> at <strong>{timeStr}</strong>.
+                        </p>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10px] text-amber-700">
+                    This notice stays for 1 day to help avoid duplicate entries. You can still submit below if another advance or early salary payment was given today.
+                  </p>
+                </div>
+              );
+            })()}
+
+            {mgmtAdvError && (
+              <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl">
+                {mgmtAdvError}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Advance / Early Salary Amount (LKR) *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={mgmtAdvAmount}
+                  onChange={(e) => setMgmtAdvAmount(e.target.value)}
+                  placeholder="e.g. 5000"
+                  className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-bold text-slate-800 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Description <span className="font-normal text-slate-400">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={mgmtAdvDesc}
+                  onChange={(e) => setMgmtAdvDesc(e.target.value)}
+                  placeholder="e.g., Early salary payment, Mid-month advance"
+                  className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAdvModalEmp(null)}
+                className="py-2.5 rounded-xl border border-slate-300 font-semibold text-slate-700 bg-slate-100 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={mgmtAdvSaving}
+                onClick={async () => {
+                  setMgmtAdvError(null);
+                  const numAmount = Number(mgmtAdvAmount);
+                  if (!mgmtAdvAmount || Number.isNaN(numAmount) || numAmount <= 0) {
+                    setMgmtAdvError('Please enter a valid advance amount greater than 0.');
+                    return;
+                  }
+                  if (!onAddAdvance) return;
+                  setMgmtAdvSaving(true);
+                  try {
+                    const nowIso = new Date().toISOString();
+                    const slNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+                    const slMonth = `${slNow.getUTCFullYear()}-${(slNow.getUTCMonth() + 1)
+                      .toString()
+                      .padStart(2, '0')}`;
+                    await onAddAdvance({
+                      id: `adv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      employeeId: advModalEmp.id,
+                      employeeName: advModalEmp.fullName,
+                      employeeCode: advModalEmp.employeeCode,
+                      amount: numAmount,
+                      description: mgmtAdvDesc.trim(),
+                      recordedAt: nowIso,
+                      workMonth: slMonth,
+                      createdUserId: currentRole === 'CEO' ? 'usr-ceo-001' : 'usr-hr-001',
+                      createdAt: nowIso,
+                    });
+                    const { dateStr, timeStr } = formatSLDateTime(nowIso);
+                    pushMgmtNotification(
+                      'Advance Payment Recorded',
+                      `Recorded Rs. ${numAmount.toLocaleString()} advance payment for ${advModalEmp.fullName} on ${dateStr} at ${timeStr}.`,
+                      'success'
+                    );
+                    setAdvModalEmp(null);
+                    setMgmtAdvAmount('');
+                    setMgmtAdvDesc('');
+                  } catch (err) {
+                    setMgmtAdvError(err instanceof Error ? err.message : 'Failed to save advance payment.');
+                  } finally {
+                    setMgmtAdvSaving(false);
+                  }
+                }}
+                className="py-2.5 rounded-xl font-bold text-white bg-amber-600 hover:bg-amber-700 text-xs disabled:opacity-60"
+              >
+                {mgmtAdvSaving ? 'Saving...' : 'Record Advance'}
               </button>
             </div>
           </div>

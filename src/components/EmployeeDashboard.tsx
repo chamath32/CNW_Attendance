@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Employee, Site, AttendanceEvent, EventType, SalaryAdvance, PettyCashRecord, PettyCashType } from '../types';
 import { TimeAdjustmentModal } from './TimeAdjustmentModal';
+import { ToastStack, NotificationBell, AppNotification, formatSLDateTimeShort } from './NotificationCenter';
 import { validateAttendanceEvent } from '../lib/attendance-validator';
 import { queueOfflineEvent } from '../lib/offline-db';
 import {
@@ -92,6 +93,102 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const [extendOffDate, setExtendOffDate] = useState<string>(() => getSriLankanLocalDateTime().dateStr);
   const [extendOffTime, setExtendOffTime] = useState<string>('21:30');
   const [extendReason, setExtendReason] = useState<string>('Supervisor requested urgent shift overtime extension');
+
+  // Activity Notification System (Toasts + Notification Bell Inbox)
+  const [toasts, setToasts] = useState<AppNotification[]>([]);
+  const [sessionNotifs, setSessionNotifs] = useState<AppNotification[]>([]);
+  const seenStorageKey = `cnw_emp_seen_notifs_${employee.id}`;
+  const [seenNotifIds, setSeenNotifIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(seenStorageKey);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const poppedMgmtIdsRef = React.useRef<Set<string>>(new Set());
+
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const pushNotification = (
+    title: string,
+    message: string,
+    type: 'success' | 'warning' | 'info' = 'success',
+    recordInInbox = true
+  ) => {
+    const id = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const notif: AppNotification = {
+      id,
+      title,
+      message,
+      type,
+      timestamp: new Date().toISOString(),
+      read: true,
+    };
+    setToasts((prev) => [notif, ...prev].slice(0, 4));
+    if (recordInInbox) {
+      setSessionNotifs((prev) => [notif, ...prev].slice(0, 20));
+    }
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 6500);
+  };
+
+  // Build management-recorded advance notifications for this employee (HR Manager / CEO)
+  const mgmtAdvanceNotifs: AppNotification[] = advances
+    .filter(
+      (a) =>
+        a.employeeId === employee.id &&
+        (a.createdUserId === 'usr-hr-001' || a.createdUserId === 'usr-ceo-001')
+    )
+    .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime())
+    .slice(0, 15)
+    .map((a) => {
+      const who = a.createdUserId === 'usr-ceo-001' ? 'CEO' : 'HR Manager';
+      const { dateStr, timeStr } = formatSLDateTimeShort(a.recordedAt);
+      const id = `mgmt-adv-${a.id}`;
+      return {
+        id,
+        title: `${who} Recorded Salary Advance`,
+        message: `${who} recorded an advance payment from your salary of Rs. ${a.amount.toLocaleString()} on ${dateStr} at ${timeStr}.`,
+        type: 'warning',
+        timestamp: a.recordedAt,
+        read: seenNotifIds.includes(id),
+      };
+    });
+
+  // Auto-popup toast for unread HR/CEO advances recorded within the last 24 hours
+  useEffect(() => {
+    const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    for (const n of mgmtAdvanceNotifs) {
+      const ageMs = nowMs - new Date(n.timestamp).getTime();
+      if (!n.read && ageMs >= 0 && ageMs <= ONE_DAY_MS && !poppedMgmtIdsRef.current.has(n.id)) {
+        poppedMgmtIdsRef.current.add(n.id);
+        setToasts((prev) => [n, ...prev].slice(0, 4));
+        window.setTimeout(() => {
+          setToasts((prev) => prev.filter((t) => t.id !== n.id));
+        }, 8000);
+      }
+    }
+  }, [advances, employee.id, seenNotifIds]);
+
+  const allEmployeeNotifs = [...sessionNotifs, ...mgmtAdvanceNotifs].sort(
+    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+  );
+  const unreadNotifCount = allEmployeeNotifs.filter((n) => !n.read).length;
+
+  const handleMarkAllNotifsRead = () => {
+    const allIds = Array.from(new Set([...seenNotifIds, ...mgmtAdvanceNotifs.map((n) => n.id)]));
+    setSeenNotifIds(allIds);
+    try {
+      localStorage.setItem(seenStorageKey, JSON.stringify(allIds));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
 
   // Network listener
   useEffect(() => {
@@ -217,10 +314,19 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
     await onAddEvent(newEvent);
     setModalOpen(false);
+    const siteLabel = selectedSite?.name || 'CNW Site';
+    if (activeAction === 'START') {
+      pushNotification('Attendance START Recorded', `Started work at ${siteLabel} at ${effectiveTimeHHMM}.`, 'success');
+    } else if (activeAction === 'MOVE') {
+      pushNotification('Site Move Recorded', `Moved to ${siteLabel} at ${effectiveTimeHHMM}.`, 'info');
+    } else {
+      pushNotification('Shift Ended (OFF)', `Ended work shift at ${effectiveTimeHHMM}.`, 'success');
+    }
   };
 
   return (
     <div className="flex flex-col min-h-screen bg-slate-100 max-w-md mx-auto relative shadow-2xl">
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
       {/* Top App Header with Official Company Logo in crisp white card */}
       <header className="bg-[#02353C] text-white px-5 pt-5 pb-5 rounded-b-3xl shadow-lg border-b border-[#03444d]">
         <div className="flex justify-between items-center mb-3">
@@ -250,6 +356,12 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               {isOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3 text-amber-400" />}
               <span>{isOnline ? 'Online' : 'Offline'}</span>
             </div>
+
+            <NotificationBell
+              notifications={allEmployeeNotifs}
+              unreadCount={unreadNotifCount}
+              onMarkAllRead={handleMarkAllNotifsRead}
+            />
 
             {onLogout && (
               <button
@@ -501,10 +613,12 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               await onAddAdvance(newAdv);
               setAdvAmount('');
               setAdvDescription('');
+              const advMsg = `Successfully recorded Rs. ${amt.toLocaleString()} advance payment from your salary.`;
               setAdvFeedback({
                 type: 'success',
-                text: `Rs. ${amt.toLocaleString()} salary advance recorded & synced to Google Sheets!`,
+                text: advMsg,
               });
+              pushNotification('Salary Advance Recorded', advMsg, 'success');
             } finally {
               setAdvSubmitting(false);
             }
@@ -543,12 +657,16 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 createdAt: nowISO,
               };
               await onAddPettyCash(newRec);
+              const updatedBalance = pcType === 'RECEIVED' ? pcBalance + amt : pcBalance - amt;
+              const actionWord = pcType === 'RECEIVED' ? 'Received' : 'Spent';
+              const pcMsg = `Petty cash recorded successfully! ${actionWord} money is Rs. ${amt.toLocaleString()} and the petty cash balance you own now is Rs. ${updatedBalance.toLocaleString()}.`;
               setPcAmount('');
               setPcDescription('');
               setPcFeedback({
                 type: 'success',
-                text: `Petty cash (${pcType}) Rs. ${amt.toLocaleString()} recorded & synced to Google Sheets!`,
+                text: pcMsg,
               });
+              pushNotification('Petty Cash Updated', pcMsg, 'success');
             } finally {
               setPcSubmitting(false);
             }
@@ -591,8 +709,53 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               </div>
 
               {/* SUB-TAB 1: SALARY ADVANCE */}
-              {cashSubTab === 'advance' && (
+              {cashSubTab === 'advance' && (() => {
+                // 24-hour (1-day) warning banner for advances recently added by HR Manager or CEO
+                const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+                const recentMgmtAdvances = myAdvances.filter((a) => {
+                  const isMgmt = a.createdUserId === 'usr-hr-001' || a.createdUserId === 'usr-ceo-001';
+                  const ageMs = Date.now() - new Date(a.recordedAt).getTime();
+                  return isMgmt && ageMs >= 0 && ageMs <= ONE_DAY_MS;
+                });
+
+                const formatDDMMYYTime = (iso: string) => {
+                  const sl = new Date(new Date(iso).getTime() + 5.5 * 60 * 60 * 1000);
+                  const dd = sl.getUTCDate().toString().padStart(2, '0');
+                  const mm = (sl.getUTCMonth() + 1).toString().padStart(2, '0');
+                  const yy = sl.getUTCFullYear().toString().slice(-2);
+                  const hh = sl.getUTCHours().toString().padStart(2, '0');
+                  const min = sl.getUTCMinutes().toString().padStart(2, '0');
+                  return { date: `${dd}/${mm}/${yy}`, time: `${hh}:${min}` };
+                };
+
+                return (
                 <div className="space-y-4">
+                  {/* 1-Day Duplicate-Prevention Notice when HR Manager or CEO recorded an advance */}
+                  {recentMgmtAdvances.length > 0 && (
+                    <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-3.5 space-y-2 shadow-sm">
+                      <div className="flex items-start gap-2 text-amber-900">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div className="text-xs space-y-1">
+                          <p className="font-extrabold">Recent Advance Notice (Valid 24 hrs)</p>
+                          {recentMgmtAdvances.map((a) => {
+                            const who = a.createdUserId === 'usr-ceo-001' ? 'CEO' : 'HR Manager';
+                            const dt = formatDDMMYYTime(a.recordedAt);
+                            return (
+                              <p key={a.id} className="leading-snug">
+                                <strong>{who}</strong> has already updated an advance payment for you of{' '}
+                                <strong>Rs. {a.amount.toLocaleString()}</strong> on{' '}
+                                <strong>{dt.date}</strong> at <strong>{dt.time}</strong>.
+                              </p>
+                            );
+                          })}
+                          <p className="text-[11px] text-amber-800">
+                            Please verify before submitting again to avoid duplicate recording. (You may still submit if you received another advance today.)
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center justify-between">
                     <div>
                       <p className="text-[11px] font-bold text-amber-800 uppercase">
@@ -678,32 +841,48 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     {myAdvances.length === 0 ? (
                       <p className="text-xs text-slate-400 text-center py-4">No advances recorded yet.</p>
                     ) : (
-                      myAdvances.slice(0, 10).map((adv) => (
-                        <div
-                          key={adv.id}
-                          className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center"
-                        >
-                          <div>
-                            <p className="text-xs font-bold text-slate-800">
-                              {adv.description || 'Salary Advance'}
-                            </p>
-                            <p className="text-[11px] text-slate-500">
-                              {new Date(adv.recordedAt).toLocaleString('en-LK', {
-                                timeZone: 'Asia/Colombo',
-                                dateStyle: 'medium',
-                                timeStyle: 'short',
-                              })}
-                            </p>
+                      myAdvances.slice(0, 10).map((adv) => {
+                        const addedBy =
+                          adv.createdUserId === 'usr-hr-001'
+                            ? 'HR Manager'
+                            : adv.createdUserId === 'usr-ceo-001'
+                            ? 'CEO'
+                            : null;
+                        return (
+                          <div
+                            key={adv.id}
+                            className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center"
+                          >
+                            <div>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="text-xs font-bold text-slate-800">
+                                  {adv.description || 'Salary Advance'}
+                                </p>
+                                {addedBy && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-extrabold">
+                                    By {addedBy}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-500">
+                                {new Date(adv.recordedAt).toLocaleString('en-LK', {
+                                  timeZone: 'Asia/Colombo',
+                                  dateStyle: 'medium',
+                                  timeStyle: 'short',
+                                })}
+                              </p>
+                            </div>
+                            <span className="text-sm font-black text-amber-700">
+                              - Rs. {adv.amount.toLocaleString()}
+                            </span>
                           </div>
-                          <span className="text-sm font-black text-amber-700">
-                            - Rs. {adv.amount.toLocaleString()}
-                          </span>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* SUB-TAB 2: PETTY CASH (COMPANY USE) */}
               {cashSubTab === 'petty_cash' && (
@@ -1031,6 +1210,11 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   const lastOff = [...employeeEvents].reverse().find((e) => e.eventType === 'OFF');
                   if (lastOff) {
                     await onCorrectOff(lastOff.sessionGroupId, extendOffDate, extendOffTime, extendReason);
+                    pushNotification(
+                      'Extended Shift Applied',
+                      `Past OFF time updated to ${extendOffDate} at ${extendOffTime}.`,
+                      'success'
+                    );
                   }
                   setCorrectModalOpen(false);
                 }}

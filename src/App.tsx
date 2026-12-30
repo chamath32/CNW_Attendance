@@ -436,6 +436,7 @@ export function App() {
           advances={advances}
           pettyCashRecords={pettyCashRecords}
           rateHistory={rateHistory}
+          onAddAdvance={handleAddAdvance}
           onAddRateHistory={handleAddRateHistory}
           onDeleteRateHistory={handleDeleteRateHistory}
           onAddEmployee={handleAddEmployee}
