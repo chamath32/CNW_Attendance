@@ -2,6 +2,7 @@
  * Cloudflare Worker API for CNW Workforce
  * Backed by Cloudflare D1 (SQL / SQLite)
  */
+import { sendWebPush, PushSubscriptionRecord, WebPushPayload } from './web-push';
 
 export interface D1PreparedStatement {
   bind(...values: any[]): D1PreparedStatement;
@@ -23,12 +24,50 @@ export interface Env {
   TIMEZONE: string;
   UNPAID_BREAK_MINUTES: string;
   NORMAL_WORK_HOURS: string;
+  COMPANY_EMAIL?: string;
   GOOGLE_SHEET_WEBHOOK_URL?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_JWK?: string;
   ASSETS?: { fetch: (req: Request) => Promise<Response> };
 }
 
+function formatSLShort(iso: string): { dateStr: string; timeStr: string } {
+  const sl = new Date(new Date(iso).getTime() + 5.5 * 60 * 60 * 1000);
+  const dd = sl.getUTCDate().toString().padStart(2, '0');
+  const mm = (sl.getUTCMonth() + 1).toString().padStart(2, '0');
+  const yy = sl.getUTCFullYear().toString().slice(-2);
+  const hh = sl.getUTCHours().toString().padStart(2, '0');
+  const mi = sl.getUTCMinutes().toString().padStart(2, '0');
+  return { dateStr: `${dd}/${mm}/${yy}`, timeStr: `${hh}:${mi}` };
+}
+
+async function dispatchWebPush(
+  env: Env,
+  subs: PushSubscriptionRecord[],
+  payload: WebPushPayload
+): Promise<void> {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_JWK || subs.length === 0) return;
+  const subject = `mailto:${env.COMPANY_EMAIL || 'cnweng.hr@gmail.com'}`;
+  await Promise.allSettled(
+    subs.map(async (sub) => {
+      const res = await sendWebPush(sub, payload, env.VAPID_PUBLIC_KEY!, env.VAPID_PRIVATE_JWK!, subject);
+      if (res.expired) {
+        try {
+          await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(sub.id).run();
+        } catch {
+          // ignore cleanup error
+        }
+      }
+    })
+  );
+}
+
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx?: { waitUntil: (promise: Promise<unknown>) => void }
+  ): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -641,6 +680,47 @@ export default {
           serverTime
         ).run();
 
+        // Trigger real-time background Web Push notification (non-blocking)
+        if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_JWK) {
+          const pushTask = (async () => {
+            try {
+              const { dateStr, timeStr } = formatSLShort(recordedAt);
+              const createdBy = String(body.createdUserId || body.employeeId);
+              const isMgmt = createdBy === 'usr-hr-001' || createdBy === 'usr-ceo-001';
+
+              if (isMgmt) {
+                const who = createdBy === 'usr-ceo-001' ? 'CEO' : 'HR Manager';
+                const { results } = await env.DB.prepare(
+                  'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE employee_id = ?'
+                ).bind(body.employeeId).all<PushSubscriptionRecord>();
+                await dispatchWebPush(env, results, {
+                  title: `${who} Recorded Salary Advance`,
+                  body: `${who} recorded an advance payment from your salary of Rs. ${amount.toLocaleString()} on ${dateStr} at ${timeStr}.`,
+                  tag: `adv-${id}`,
+                  url: '/',
+                });
+              } else {
+                const empRow: any = await env.DB.prepare(
+                  'SELECT full_name FROM employees WHERE id = ?'
+                ).bind(body.employeeId).first();
+                const empName = empRow?.full_name || body.employeeName || 'Employee';
+                const { results } = await env.DB.prepare(
+                  "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE role IN ('HR_MANAGER', 'CEO')"
+                ).all<PushSubscriptionRecord>();
+                await dispatchWebPush(env, results, {
+                  title: `Salary Advance — ${empName}`,
+                  body: `${empName} recorded a Rs. ${amount.toLocaleString()} salary advance on ${dateStr} at ${timeStr}.`,
+                  tag: `adv-${id}`,
+                  url: '/',
+                });
+              }
+            } catch {
+              // Push errors must never break advance recording
+            }
+          })();
+          if (ctx?.waitUntil) ctx.waitUntil(pushTask);
+        }
+
         return new Response(
           JSON.stringify({ success: true, id, recordedAt }),
           { status: 201, headers: corsHeaders }
@@ -708,6 +788,31 @@ export default {
           body.createdUserId || body.employeeId,
           serverTime
         ).run();
+
+        // Trigger real-time background Web Push to HR Manager & CEO (non-blocking)
+        if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_JWK) {
+          const pushTask = (async () => {
+            try {
+              const { dateStr, timeStr } = formatSLShort(recordedAt);
+              const empRow: any = await env.DB.prepare(
+                'SELECT full_name FROM employees WHERE id = ?'
+              ).bind(body.employeeId).first();
+              const empName = empRow?.full_name || body.employeeName || 'Employee';
+              const { results } = await env.DB.prepare(
+                "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE role IN ('HR_MANAGER', 'CEO')"
+              ).all<PushSubscriptionRecord>();
+              await dispatchWebPush(env, results, {
+                title: `Petty Cash (${recordType}) — ${empName}`,
+                body: `${empName} recorded ${recordType.toLowerCase()} Rs. ${amount.toLocaleString()} (${description}) on ${dateStr} at ${timeStr}.`,
+                tag: `pc-${id}`,
+                url: '/',
+              });
+            } catch {
+              // Push errors must never break petty cash recording
+            }
+          })();
+          if (ctx?.waitUntil) ctx.waitUntil(pushTask);
+        }
 
         return new Response(
           JSON.stringify({ success: true, id, recordedAt }),
@@ -777,6 +882,62 @@ export default {
         const rateId = path.replace('/api/rate-history/', '');
         await env.DB.prepare('DELETE FROM rate_history WHERE id = ?').bind(rateId).run();
         return new Response(JSON.stringify({ success: true, deletedId: rateId }), { headers: corsHeaders });
+      }
+
+      // 13. Web Push Subscription API (Real-Time Background Mobile Notifications)
+      if (path === '/api/push/public-key' && request.method === 'GET') {
+        return new Response(
+          JSON.stringify({ publicKey: env.VAPID_PUBLIC_KEY || '' }),
+          { headers: corsHeaders }
+        );
+      }
+
+      if (path === '/api/push/subscribe' && request.method === 'POST') {
+        const body: any = await request.json();
+        const serverTime = new Date().toISOString();
+
+        if (!body.userId || !body.role || !body.endpoint || !body.p256dh || !body.auth) {
+          return new Response(
+            JSON.stringify({ error: 'userId, role, endpoint, p256dh, and auth are required.' }),
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        const id = `psub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        await env.DB.prepare(
+          `INSERT INTO push_subscriptions (
+            id, user_id, employee_id, role, endpoint, p256dh, auth, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(endpoint) DO UPDATE SET
+            user_id = excluded.user_id,
+            employee_id = excluded.employee_id,
+            role = excluded.role,
+            p256dh = excluded.p256dh,
+            auth = excluded.auth,
+            updated_at = excluded.updated_at`
+        ).bind(
+          id,
+          String(body.userId),
+          body.employeeId ? String(body.employeeId) : null,
+          String(body.role),
+          String(body.endpoint),
+          String(body.p256dh),
+          String(body.auth),
+          serverTime,
+          serverTime
+        ).run();
+
+        return new Response(JSON.stringify({ success: true }), { status: 201, headers: corsHeaders });
+      }
+
+      if (path === '/api/push/unsubscribe' && request.method === 'POST') {
+        const body: any = await request.json();
+        if (body.endpoint) {
+          await env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?')
+            .bind(String(body.endpoint))
+            .run();
+        }
+        return new Response(JSON.stringify({ success: true }), { headers: corsHeaders });
       }
 
       // Fallback to static assets if non-API route was caught here

@@ -118,11 +118,81 @@ export const ToastStack: React.FC<ToastStackProps> = ({ toasts, onDismiss }) => 
   );
 };
 
+export interface PushSubscriberInfo {
+  userId: string;
+  employeeId?: string;
+  role: string;
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+/**
+ * Subscribe this device to real-time background Web Push (VAPID) via Cloudflare Worker.
+ */
+export async function subscribeToWebPush(subscriber: PushSubscriberInfo): Promise<boolean> {
+  if (
+    typeof window === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window) ||
+    !('Notification' in window) ||
+    Notification.permission !== 'granted'
+  ) {
+    return false;
+  }
+
+  try {
+    const keyRes = await fetch('/api/push/public-key');
+    if (!keyRes.ok) return false;
+    const { publicKey } = (await keyRes.json()) as { publicKey?: string };
+    if (!publicKey) return false;
+
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey) as unknown as BufferSource,
+      });
+    }
+
+    const subJson = sub.toJSON();
+    const p256dh = subJson.keys?.p256dh;
+    const auth = subJson.keys?.auth;
+    if (!sub.endpoint || !p256dh || !auth) return false;
+
+    const saveRes = await fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: subscriber.userId,
+        employeeId: subscriber.employeeId || null,
+        role: subscriber.role,
+        endpoint: sub.endpoint,
+        p256dh,
+        auth,
+      }),
+    });
+    return saveRes.ok;
+  } catch {
+    return false;
+  }
+}
+
 interface NotificationBellProps {
   notifications: AppNotification[];
   unreadCount: number;
   onMarkAllRead: () => void;
   buttonClassName?: string;
+  pushSubscriber?: PushSubscriberInfo;
 }
 
 export const NotificationBell: React.FC<NotificationBellProps> = ({
@@ -130,6 +200,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
   unreadCount,
   onMarkAllRead,
   buttonClassName = 'p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white transition-colors',
+  pushSubscriber,
 }) => {
   const [open, setOpen] = useState(false);
   const [dropdownPos, setDropdownPos] = useState<{ top: number; right: number; isMobile: boolean }>({
@@ -178,15 +249,25 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     };
   }, [open]);
 
+  // Automatically sync/register background Web Push subscription when permission is already granted
+  useEffect(() => {
+    if (permState === 'granted' && pushSubscriber) {
+      void subscribeToWebPush(pushSubscriber);
+    }
+  }, [permState, pushSubscriber?.userId, pushSubscriber?.employeeId, pushSubscriber?.role]);
+
   const handleEnablePhoneAlerts = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
     try {
       const result = await Notification.requestPermission();
       setPermState(result);
       if (result === 'granted') {
+        if (pushSubscriber) {
+          await subscribeToWebPush(pushSubscriber);
+        }
         await sendDeviceNotification(
           'CNW Workforce Alerts Enabled',
-          'You will now receive Petty Cash, Salary Advance & Attendance alerts in your phone notification panel.',
+          'You will now receive real-time Petty Cash, Salary Advance & Attendance alerts even when the app is closed.',
           'cnw-perm-enabled'
         );
       }

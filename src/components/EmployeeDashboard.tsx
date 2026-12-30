@@ -363,6 +363,11 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               notifications={allEmployeeNotifs}
               unreadCount={unreadNotifCount}
               onMarkAllRead={handleMarkAllNotifsRead}
+              pushSubscriber={{
+                userId: employee.userId || employee.id,
+                employeeId: employee.id,
+                role: 'EMPLOYEE',
+              }}
             />
 
             {onLogout && (

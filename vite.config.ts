@@ -8,7 +8,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon-192.jpg', 'icon-512.jpg', 'cnw-logo.jpg', 'notification-icon.png', 'notification-badge.png'],
+      includeAssets: ['icon-192.jpg', 'icon-512.jpg', 'cnw-logo.jpg', 'notification-icon.png', 'notification-badge.png', 'push-sw.js'],
       manifest: {
         name: 'CNW Workforce Management',
         short_name: 'CNW Workforce',
@@ -33,7 +33,8 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff2}']
+        globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff2}'],
+        importScripts: ['/push-sw.js']
       }
     })
   ],

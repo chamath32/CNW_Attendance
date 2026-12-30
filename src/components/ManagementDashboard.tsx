@@ -730,6 +730,15 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
               unreadCount={mgmtUnreadCount}
               onMarkAllRead={handleMarkAllMgmtRead}
               buttonClassName="p-2 rounded-xl bg-slate-100 hover:bg-[#02353C]/10 text-slate-700 hover:text-[#02353C] border border-slate-200 transition-colors"
+              pushSubscriber={{
+                userId:
+                  currentRole === 'CEO'
+                    ? 'usr-ceo-001'
+                    : currentRole === 'HR_MANAGER'
+                    ? 'usr-hr-001'
+                    : 'usr-admin-001',
+                role: currentRole,
+              }}
             />
 
             {onChangePassword && (
