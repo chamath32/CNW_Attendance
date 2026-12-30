@@ -132,7 +132,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
   buttonClassName = 'p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white transition-colors',
 }) => {
   const [open, setOpen] = useState(false);
-  const [dropdownPos, setDropdownPos] = useState<{ top: number; right: number }>({ top: 64, right: 16 });
+  const [dropdownPos, setDropdownPos] = useState<{ top: number; right: number; isMobile: boolean }>({
+    top: 64,
+    right: 16,
+    isMobile: false,
+  });
   const [permState, setPermState] = useState<NotificationPermission | 'unsupported'>(() => {
     if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
     return Notification.permission;
@@ -143,9 +147,10 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
   const updatePosition = () => {
     if (!buttonRef.current) return;
     const rect = buttonRef.current.getBoundingClientRect();
+    const isMobile = window.innerWidth < 640;
     const rightGap = Math.max(12, window.innerWidth - rect.right);
     const topPos = Math.min(rect.bottom + 8, window.innerHeight - 120);
-    setDropdownPos({ top: topPos, right: rightGap });
+    setDropdownPos({ top: topPos, right: rightGap, isMobile });
   };
 
   useEffect(() => {
@@ -197,7 +202,13 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         type="button"
         onClick={() => {
           updatePosition();
-          setOpen((prev) => !prev);
+          setOpen((prev) => {
+            const next = !prev;
+            if (next && unreadCount > 0) {
+              onMarkAllRead();
+            }
+            return next;
+          });
         }}
         title="Activity Notifications"
         aria-label="Activity Notifications"
@@ -215,8 +226,14 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         createPortal(
           <div
             ref={panelRef}
-            style={{ top: `${dropdownPos.top}px`, right: `${dropdownPos.right}px` }}
-            className="fixed w-[calc(100vw-24px)] max-w-sm max-h-[75vh] bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-200 z-[9999] flex flex-col overflow-hidden"
+            style={
+              dropdownPos.isMobile
+                ? { top: `${dropdownPos.top}px`, left: '12px', right: '12px' }
+                : { top: `${dropdownPos.top}px`, right: `${dropdownPos.right}px` }
+            }
+            className={`fixed ${
+              dropdownPos.isMobile ? 'mx-auto max-w-sm' : 'w-96'
+            } max-h-[75vh] bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-200 z-[9999] flex flex-col overflow-hidden`}
           >
             <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">

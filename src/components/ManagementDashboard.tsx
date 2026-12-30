@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { UserRole, Employee, Site, AttendanceEvent, SalaryAdvance, PettyCashRecord, RateHistoryRecord } from '../types';
 import { calculateDailyPayroll, round2, getEffectiveRatesForDate } from '../lib/payroll';
 import { downloadPettyCashPDF } from '../lib/pdf-export';
@@ -199,6 +199,29 @@ export const ManagementDashboard: React.FC<ManagementDashboardProps> = ({
   })();
 
   const mgmtUnreadCount = recentActivityNotifs.filter((n) => !n.read).length;
+  const knownMgmtActivityIdsRef = useRef<Set<string> | null>(null);
+
+  // Fire real-time toast + phone notification when a NEW advance or petty cash record arrives via live sync
+  useEffect(() => {
+    const incomingIds = recentActivityNotifs.map((n) => n.id);
+    if (knownMgmtActivityIdsRef.current === null) {
+      knownMgmtActivityIdsRef.current = new Set(incomingIds);
+      return;
+    }
+    for (const n of recentActivityNotifs) {
+      if (!knownMgmtActivityIdsRef.current.has(n.id)) {
+        knownMgmtActivityIdsRef.current.add(n.id);
+        if (!n.read) {
+          setMgmtToasts((prev) => [n, ...prev].slice(0, 4));
+          void sendDeviceNotification(n.title, n.message, n.id);
+          window.setTimeout(() => {
+            setMgmtToasts((prev) => prev.filter((t) => t.id !== n.id));
+          }, 7000);
+        }
+      }
+    }
+  }, [advances, pettyCashRecords]);
+
   const handleMarkAllMgmtRead = () => {
     const allIds = Array.from(new Set([...mgmtSeenIds, ...recentActivityNotifs.map((n) => n.id)]));
     setMgmtSeenIds(allIds);

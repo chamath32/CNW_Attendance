@@ -129,6 +129,27 @@ export function App() {
     apiFetchRateHistory().then((list) => setRateHistory(list));
   }, []);
 
+  // Live real-time sync every 30s & on app focus/resume so notifications fire without manual refresh
+  useEffect(() => {
+    if (!currentUser) return;
+    const syncLive = () => {
+      if (!navigator.onLine) return;
+      apiFetchAdvances().then((list) => setAdvances(list)).catch(() => {});
+      apiFetchPettyCash().then((list) => setPettyCashRecords(list)).catch(() => {});
+    };
+    const interval = window.setInterval(syncLive, 30000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') syncLive();
+    };
+    window.addEventListener('focus', syncLive);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', syncLive);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [currentUser]);
+
   const handleLogout = () => {
     localStorage.removeItem('cnw_active_session');
     sessionStorage.removeItem('cnw_active_session');
